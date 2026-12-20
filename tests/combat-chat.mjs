@@ -20,12 +20,13 @@ test("a private reply preserves the original whisper audience and blind flag on 
 
 test("targeted chat, owner defence, GM confirmation and no double application",async () => {
 	const gm={id:"gm",isGM:true},player={id:"player"},foe={id:"foe"};
-	const messages=new Map(),warnings=[],dialogs=[],dice=[40,80,12];
+	const messages=new Map(),warnings=[],dialogs=[],prompts=[],dice=[40,80,12];
 	const userSettings={characterSheet:1,messageMode:"public"};
 	const labels=JSON.parse(readFileSync(new URL("../lang/en.json",import.meta.url)));
 	globalThis.game={i18n:{localize:key=>labels[key]},messages,release:{generation:14},user:player,users:{activeGM:gm},socket:{connected:true},
 		settings:{get:(_,key)=>userSettings[key]}};
-	globalThis.foundry={utils:{escapeHTML:s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;")},applications:{api:{DialogV2:{wait:()=>{
+	globalThis.foundry={utils:{escapeHTML:s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;")},applications:{api:{DialogV2:{wait:options=>{
+		prompts.push(options);
 		assert.ok(dialogs.length,"unexpected prompt");
 		return dialogs.shift();
 	}}}}};
@@ -52,6 +53,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 			}};
 	}
 	const source=makeActor("a",player),target=makeActor("b",foe);
+	target.name="Dombey & Son <Jr>";
 	source.system._source.wounds={wounds:[-0.5,...Array(9).fill(1),0],bloodloss:0};
 	const item={type:"weapon",id:"sword",name:"Sword",parent:source,system:{kind:"sharp",damage:"3d6",attributes:{attack:"attack"}}};
 	source.items.get=()=>item;
@@ -113,6 +115,8 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	dialogs.push({}, {formula:"3d6",armour:"2"},{damage:"10",bleed:"1",stun:"0"});
 	await button(second).click();
 	assert.deepEqual(warnings,[]);
+	assert.equal(prompts.at(-1).window.title, "Apply to Dombey & Son <Jr>");
+	assert.match(prompts.at(-2).content, /Dombey &amp; Son &lt;Jr>/);
 	const state=readWoundJournal(target.items,target.uuid,baseline).state;
 	assert.equal(state.wounds[0],10);
 	assert.equal(state.bloodloss,1);

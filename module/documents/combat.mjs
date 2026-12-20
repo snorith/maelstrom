@@ -4,7 +4,7 @@ import { headFor, commit } from "../recovery-service.mjs";
 import { edition } from "../settings.mjs";
 import { escapeHTML } from "../display.mjs";
 import { PHYSICAL_ATTRIBUTES } from "../constants.mjs";
-import { attackKinds } from "../data/weapon-kinds.mjs";
+import { attackKinds } from "../weapon-kinds.mjs";
 import { stackNamedTerms } from "../rolls.mjs";
 import { defaultRollMode, evaluateRoll, messageModeOption, normalizeRollMode, rollModeOptions } from "../ability-rolls.mjs";
 
@@ -255,7 +255,7 @@ export async function correct(actor,head,last) {
 }
 
 async function applyHit(target,head,message,outcome,note,undo,ensureCurrent) {
-	const data = await ask(undo ? game.i18n.localize("MAELSTROM.combat.correctAttack") : "Apply to "+escapeHTML(target.name),
+	const data = await ask(undo ? game.i18n.localize("MAELSTROM.combat.correctAttack") : "Apply to " + target.name,
 		number("damage",game.i18n.localize("MAELSTROM.combat.newWoundAfterArmour"),outcome.damage)
 		+ number("bleed",game.i18n.localize("MAELSTROM.combat.additionalBloodLossPerRound"),outcome.bleed)
 		+ number("stun",game.i18n.localize("MAELSTROM.combat.stunBoundaries2RestOfThisRound"),outcome.stun)

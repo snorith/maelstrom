@@ -1,5 +1,5 @@
 import { CHECK_MODES } from "../data/ability-data.mjs";
-import { WEAPON_KINDS } from "../data/weapon-kinds.mjs";
+import { WEAPON_KINDS } from "../weapon-kinds.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
 

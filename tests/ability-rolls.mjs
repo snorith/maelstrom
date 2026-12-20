@@ -95,7 +95,7 @@ function addAbility(actor, id, source) {
 test("rank parsing: Roman I-V or short whole numbers, everything else is zero", () => {
 	for (const [text, rank] of [["I", 1], ["iii", 3], [" V ", 5], ["4", 4], ["12", 12], ["VI", 0], ["", 0],
 		["2.5", 0], ["-1", 0], ["III+", 0], ["100", 0], ["1+1", 0], [null, 0], ["rank 2", 0]]) {
-		assert.equal(rules.parseRank(text), rank, String(text));
+		assert.equal(rules.rankBonus(text, 1).rank, rank, String(text));
 	}
 	assert.deepEqual(rules.rankBonus("III", 5), { rank: 3, perRank: 5, bonus: 15 });
 	assert.equal(rules.rankBonus("III", null).bonus, 0);
@@ -106,7 +106,7 @@ test("presets: parsed, bounded, defaults only when text is invalid", () => {
 		{ label: "Easy", value: 20 }, { label: "Hard", value: -20 }, { label: "With: colon", value: 5 }]);
 	assert.deepEqual(rules.parsePresets(""), []);
 	assert.equal(rules.parsePresets("nonsense; Big: +999").length, 4); // defaults
-	assert.equal(rules.parsePresets(Array.from({ length: 30 }, (_, i) => "P" + i + ": 1").join(";")).length, rules.MAX_PRESETS);
+	assert.equal(rules.parsePresets(Array.from({ length: 30 }, (_, i) => "P" + i + ": 1").join(";")).length, 12);
 	assert.equal(rules.parsePresets("A".repeat(100) + ": 5")[0].label.length, 40);
 });
 

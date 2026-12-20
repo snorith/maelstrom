@@ -1,4 +1,4 @@
-import { zeroBlank } from "../display.mjs";
+import { escapeHTML, zeroBlank } from "../display.mjs";
 import { edition, autoRoundsEnabled } from "../settings.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
@@ -10,7 +10,6 @@ import {
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
-const { escapeHTML } = foundry.utils;
 
 export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 	static DEFAULT_OPTIONS = {
@@ -330,7 +329,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		const rowsHtml = rows
 			.map(
 				([labelKey, value]) =>
-					`<tr><td>${escapeHTML(game.i18n.localize(labelKey))}</td><td>${escapeHTML(String(value ?? ""))}</td></tr>`
+					`<tr><td>${escapeHTML(game.i18n.localize(labelKey))}</td><td>${escapeHTML(value)}</td></tr>`
 			)
 			.join("");
 		const notes = enrichedNotes?.trim() ? `<hr>${enrichedNotes}` : "";
@@ -455,7 +454,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		const confirmed = await foundry.applications.api.DialogV2.confirm({
 			window: { title: game.i18n.localize("MAELSTROM.item.delete.title") },
 			content: `<p>${game.i18n.format("MAELSTROM.item.delete.content", {
-				name: foundry.utils.escapeHTML(item.name)
+				name: escapeHTML(item.name)
 			})}</p>`
 		});
 		if (confirmed) await item.delete();

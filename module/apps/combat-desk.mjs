@@ -9,13 +9,12 @@
  */
 
 import { autoRoundsEnabled } from "../settings.mjs";
-import { formatSigned, zeroBlank } from "../display.mjs";
+import { escapeHTML, formatSigned, zeroBlank } from "../display.mjs";
 import { MANAGE_ACTIONS } from "./recovery.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { woundStatus } from "../wound-service.mjs";
 
 const { DialogV2 } = foundry.applications.api;
-const { escapeHTML } = foundry.utils;
 
 const deskTitle = (actor) => `${actor.name} — Combat Desk`;
 
@@ -139,7 +138,7 @@ export class CombatDesk extends DialogV2 {
 				filled ? "filled" : "",
 				index === last ? "bloodloss-slot" : ""
 			].filter(Boolean).join(" ");
-			return `<span class="${classes}" data-tooltip="${escapeHTML(tooltip)}">${escapeHTML(String(zeroBlank(value)))}</span>`;
+			return `<span class="${classes}" data-tooltip="${escapeHTML(tooltip)}">${escapeHTML(zeroBlank(value))}</span>`;
 		}).join("");
 
 		const bleedingCount = system.wounds?.bloodloss;
@@ -170,8 +169,8 @@ export class CombatDesk extends DialogV2 {
 			<section class="desk-status">
 				<div class="desk-hp${barClass}">
 					<div class="desk-hp-text">
-						<strong>${escapeHTML(String(hp.value))} / ${escapeHTML(String(hp.max))}</strong>
-						<span data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.wounds.total.title"))}">${escapeHTML(game.i18n.localize("MAELSTROM.wounds.total.header"))}: ${escapeHTML(String(hp.wounds))}</span>
+						<strong>${escapeHTML(hp.value)} / ${escapeHTML(hp.max)}</strong>
+						<span data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.wounds.total.title"))}">${escapeHTML(game.i18n.localize("MAELSTROM.wounds.total.header"))}: ${escapeHTML(hp.wounds)}</span>
 						${badgeHtml}
 					</div>
 					<div class="desk-hp-bar"><span class="desk-hp-fill" style="width:${pct}%"></span></div>
@@ -227,8 +226,8 @@ export class CombatDesk extends DialogV2 {
 						const canDamage = editable && !!item.system.damage?.trim();
 						return `<tr class="item" data-item-id="${escapeHTML(item.id)}">
 							<td class="left-align-text">${escapeHTML(item.name)}</td>
-							<td>${escapeHTML(String(zeroBlank(item.system.as)))}</td>
-							<td>${escapeHTML(String(zeroBlank(item.system.ds)))}</td>
+							<td>${escapeHTML(zeroBlank(item.system.as))}</td>
+							<td>${escapeHTML(zeroBlank(item.system.ds))}</td>
 							<td class="left-align-text">${escapeHTML(item.system.damage ?? "")}</td>
 							<td class="desk-weapon-actions">
 								${iconButton("weaponAttack", "fa-crosshairs", editable, "Targeted attack against the current target", item.id)}

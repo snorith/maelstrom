@@ -16,7 +16,7 @@ export function rollOutcome(roll, target, options) {
 	return roll <= bands.critical ? "criticalsuccess" : "success";
 }
 
-export const MAX_PRESETS = 12;
+const MAX_PRESETS = 12;
 const MAX_PRESET_LABEL = 40;
 const MAX_PRESET_VALUE = 200;
 
@@ -39,7 +39,7 @@ const ROMAN_RANKS = { I: 1, II: 2, III: 3, IV: 4, V: 5 };
  * @param {unknown} text
  * @returns {number}
  */
-export function parseRank(text) {
+function parseRank(text) {
 	const value = String(text ?? "").trim().toUpperCase();
 	if (Object.hasOwn(ROMAN_RANKS, value)) return ROMAN_RANKS[value];
 	return /^\d{1,2}$/.test(value) ? Number(value) : 0;

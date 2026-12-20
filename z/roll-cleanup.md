@@ -1,4 +1,4 @@
-Status: done · rev 2 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3 · verification: 81 passed on Node 24 with Foundry 14.365
+Status: done · rev 3 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3 · verification: 81 passed on Node 24 with Foundry 14.365
 
 # Roll and combat review follow-up
 
@@ -16,3 +16,7 @@ Plan rev 1. Droid Sonnet 5.5 and GLM 5.3 confirmed the unused code and cleared t
 Implementation rev 2. Droid Sonnet 5.5 and GLM 5.3 both cleared the staged changes. Sonnet noted the Gothic firearm option now follows sheet order and chat HTML uses Foundry escaping. Both are intentional. GLM described invalid-mode cancellation and non-Gothic firearm rejection as new. The previous validMode and binding guards already enforced these outcomes. Legacy blind mode handling is shared now without assuming a previous gameplay defect.
 
 Host verification covered 81 passing tests, module and test syntax, 15 template actions including core editImage, static translation keys, relative imports, one reader per shared setting and one evaluation helper for six roll sites. Compared 880,400 d100 results against e82c53f for half-point targets 0 through 1100 across standalone and three combat editions. No differences. A stubbed init and item-sheet check verified both choice lists. Live multiplayer and v13 client behavior remain manual checks.
+
+Follow-up rev 3. Use display.mjs for HTML values in actor, sheet and desk, and plain text for the Apply to dialog title. Keep parseRank and MAX_PRESETS private. Move the weapon catalogue to the module root so data contains only schemas. The regression failed at f37d1e4 with literal HTML entities in the title. It also checks that the same name stays escaped in the HTML damage prompt.
+
+Droid Sonnet 5.5 and GLM 5.3 cleared rev 3. Both confirmed the title and HTML content use different rendering paths. The shared wrapper intentionally renders null and undefined as empty strings, including where explicit String conversions previously produced literal text. Verified with Foundry 14.365 utilities, checked both catalogue imports via stubbed initialization and sheet contexts, and confirmed the two private names are absent from the roll exports. Syntax checks and 81 tests passed. No further documentation changes needed. Live multiplayer and v13 remain manual checks.

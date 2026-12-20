@@ -1,3 +1,4 @@
+import { escapeHTML } from "../display.mjs";
 import { edition } from "../settings.mjs";
 import { attack } from "./combat.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
@@ -9,8 +10,6 @@ import {
 } from "../ability-rolls.mjs";
 import { getRollModifiers } from "../apps/modifiers-dialog.mjs";
 import { INITIATIVE_FORMULA, PHYSICAL_ATTRIBUTES } from "../constants.mjs";
-
-const { escapeHTML } = foundry.utils;
 
 function mergeIndexedWounds(data, current) {
 	if (!Array.isArray(current)) return data;
