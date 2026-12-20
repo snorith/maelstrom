@@ -37,7 +37,11 @@ test("desk opens with valid dialog options, escaped weapon actions and GM contro
 		items:[{type:"weapon",id:"item",name:"<weapon>",system:{damage:"1d6"}}]};
 	const desk=await openCombat(actor);
 	assert.match(desk.markup,/&lt;weapon>/);
-	assert.match(desk.markup,/data-manage-action="correction"/);
+	const {MANAGE_ACTIONS,manage}=await import("../module/apps/recovery.mjs");
+	const actions=Array.from(desk.markup.matchAll(/data-manage-action="(\w+)"/g),m=>m[1]);
+	assert.deepEqual(actions,["history","undo","bandage","injury","downtime","round","correction"]);
+	for (const action of actions) assert.equal(typeof MANAGE_ACTIONS[action].run,"function");
+	assert.equal(await manage(actor,"constructor"),undefined);
 	assert.ok(Object.keys(desk.options.buttons).length);
 	for(const [,action]of desk.markup.matchAll(/data-action="(\w+)"/g))assert.equal(typeof desk.options.actions[action],"function");
 	game.user.isGM=false;

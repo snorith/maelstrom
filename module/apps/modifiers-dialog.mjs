@@ -1,9 +1,9 @@
 import {
 	getRollPresets, rollModeOptions, defaultRollMode, normalizeRollMode,
-	stackNamedTerms, renderTermsHTML, previewBands
+	renderTermsHTML
 } from "../ability-rolls.mjs";
-
-const escapeHTML = (value) => foundry.utils.escapeHTML(String(value ?? ""));
+import { escapeHTML } from "../display.mjs";
+import { stackNamedTerms, rollBands } from "../rolls.mjs";
 
 /** Number from a form control; blank or invalid reads as 0. */
 function numberValue(control) {
@@ -41,7 +41,7 @@ function selectHTML(name, label, options, selected) {
 
 /** Preview markup: labelled terms, resulting target and outcome bands. */
 export function renderPreview(stacked) {
-	const bands = previewBands(stacked.total);
+	const bands = rollBands(stacked.total);
 	const i18n = game.i18n;
 	const floor = stacked.raw < 0 ? '<p class="notes">' + escapeHTML(i18n.format("MAELSTROM.check.preview.floor", { raw: stacked.raw })) + "</p>" : "";
 	const critical = bands.critical >= 1 ? "1\u2013" + bands.critical : i18n.localize("MAELSTROM.check.preview.none");

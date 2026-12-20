@@ -9,7 +9,7 @@ const matrix = [
 ];
 
 export function combatOutcome(roll, target, edition) {
-	return edition !== 2 && roll >= 96 ? "criticalfail" : rollOutcome(roll, target);
+	return rollOutcome(roll, target, { alwaysCriticalFail: edition !== 2 });
 }
 
 export function opposed(attack, defence) {

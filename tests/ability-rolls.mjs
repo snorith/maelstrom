@@ -55,8 +55,9 @@ globalThis.game = {
 
 const { AbilityData } = await import("../module/data/ability-data.mjs");
 const { CharacterData } = await import("../module/data/character-data.mjs");
-const rules = await import("../module/ability-rolls.mjs");
-const { rollOutcome } = await import("../module/rolls.mjs");
+const rules = await import("../module/rolls.mjs");
+const adapter = await import("../module/ability-rolls.mjs");
+const { rollOutcome } = rules;
 const { getRollModifiers, readRollForm } = await import("../module/apps/modifiers-dialog.mjs");
 const { MaelstromActor } = await import("../module/documents/actor.mjs");
 
@@ -115,13 +116,19 @@ test("named terms floor at zero and drop zero modifiers", () => {
 	assert.deepEqual(stacked.terms.map((t) => t.label), ["Attack", "Armour"]);
 	assert.equal(stacked.raw, -10);
 	assert.equal(stacked.total, 0);
-	assert.equal(rules.formatNamedBreakdown(stacked), "Attack 20, Armour -30 = 0");
-	assert.match(rules.renderTermsHTML({ terms: [{ label: '<b>"x"</b>', value: 5 }] }), /&lt;b&gt;&quot;x&quot;&lt;\/b&gt;/);
+	assert.match(adapter.renderTermsHTML({ terms: [{ label: '<b>"x"</b>', value: 5 }] }), /&lt;b&gt;&quot;x&quot;&lt;\/b&gt;/);
 });
 
-test("outcome bands agree with rollOutcome for every roll and target", () => {
+test("d100 boundaries preserve critical success, the 90 cutoff and automatic failure", () => {
+	for (const [target, roll, expected] of [
+		[0,1,"fail"], [49,4,"criticalsuccess"], [49,5,"success"], [49,50,"fail"],
+		[90,96,"criticalfail"], [91,96,"fail"], [100,95,"success"], [1000,96,"fail"]
+	]) assert.equal(rollOutcome(roll,target),expected);
+});
+
+test("preview matches d100 outcomes for targets 0 through 130", () => {
 	for (let target = 0; target <= 130; target++) {
-		const bands = rules.previewBands(target);
+		const bands = rules.rollBands(target);
 		for (let roll = 1; roll <= 100; roll++) {
 			const expected = rollOutcome(roll, target);
 			const predicted = roll >= bands.failFrom ? (bands.criticalFail ? "criticalfail" : "fail")
@@ -132,23 +139,23 @@ test("outcome bands agree with rollOutcome for every roll and target", () => {
 });
 
 test("visibility modes cover public, gm, blind and self on both cores", () => {
-	assert.deepEqual(rules.rollModeOptions().map((o) => o.id), ["public", "gm", "blind", "self"]);
-	assert.deepEqual(rules.messageModeOption("blindroll"), { messageMode: "blind" });
-	assert.equal(rules.normalizeRollMode("bogus"), "public");
+	assert.deepEqual(adapter.rollModeOptions().map((o) => o.id), ["public", "gm", "blind", "self"]);
+	assert.deepEqual(adapter.messageModeOption("blindroll"), { messageMode: "blind" });
+	assert.equal(adapter.normalizeRollMode("bogus"), "public");
 	game.release.generation = 13;
-	assert.deepEqual(rules.rollModeOptions().map((o) => o.id), ["publicroll", "gmroll", "blindroll", "selfroll"]);
-	assert.deepEqual(rules.messageModeOption("self"), { rollMode: "selfroll" });
+	assert.deepEqual(adapter.rollModeOptions().map((o) => o.id), ["publicroll", "gmroll", "blindroll", "selfroll"]);
+	assert.deepEqual(adapter.messageModeOption("self"), { rollMode: "selfroll" });
 	settings["core.rollMode"] = "gmroll";
-	assert.equal(rules.defaultRollMode(), "gmroll");
+	assert.equal(adapter.defaultRollMode(), "gmroll");
 });
 
 test("hotbar commands embed only validated ids and run through fromUuid", async () => {
-	assert.equal(rules.buildHotbarCommand({ kind: "ability", uuid: 'Actor.x"); evil(); ("', key: "abc" }), null);
-	assert.equal(rules.buildHotbarCommand({ kind: "ability", uuid: "Actor.x", key: "a;b" }), null);
-	assert.equal(rules.buildHotbarCommand({ kind: "other", uuid: "Actor.x", key: "ab" }), null);
+	assert.equal(adapter.buildHotbarCommand({ kind: "ability", uuid: 'Actor.x"); evil(); ("', key: "abc" }), null);
+	assert.equal(adapter.buildHotbarCommand({ kind: "ability", uuid: "Actor.x", key: "a;b" }), null);
+	assert.equal(adapter.buildHotbarCommand({ kind: "other", uuid: "Actor.x", key: "ab" }), null);
 	const calls = [];
 	const target = { documentName: "Actor", rollAbility: (...args) => calls.push(args) };
-	const command = rules.buildHotbarCommand({ kind: "ability", uuid: "Scene.s1.Token.t1.Actor.a1", key: "item1" });
+	const command = adapter.buildHotbarCommand({ kind: "ability", uuid: "Scene.s1.Token.t1.Actor.a1", key: "item1" });
 	const AsyncFunction = (async () => {}).constructor;
 	await new AsyncFunction("fromUuid", "ui", "scope", command)(async (uuid) => (calls.push(uuid), target), ui, { event: { shiftKey: true } });
 	assert.deepEqual(calls, ["Scene.s1.Token.t1.Actor.a1", ["item1", { quick: true }]]);
@@ -162,7 +169,7 @@ test("registerAbilityRolls registers the setting and a hotbar hook that claims o
 	let hook;
 	globalThis.Hooks = { on: (name, fn) => { if (name === "hotbarDrop") hook = fn; } };
 	game.settings.register = (ns, key, config) => registered.push([ns, key, config.default]);
-	rules.registerAbilityRolls();
+	adapter.registerAbilityRolls();
 	assert.deepEqual(registered, [["maelstrom", "rollPresets", rules.DEFAULT_PRESET_TEXT]]);
 	assert.equal(hook({}, { type: "Macro", uuid: "Macro.x" }, 1), undefined);
 	assert.equal(hook({}, { type: "Item", uuid: "Actor.a.Item.b" }, 1), undefined); // unresolvable: core decides
@@ -175,7 +182,7 @@ test("registerAbilityRolls registers the setting and a hotbar hook that claims o
 	game.user = { assignHotbarMacro: async (macro, slot) => assigned.push([macro.id, slot]) };
 	globalThis.fromUuid = async () => ({ documentName: "Actor", name: "A", items: new Map([["b", { name: "Lore" }]]), system: {} });
 	assert.equal(hook({}, { type: "Item", uuid: "Actor.a.Item.b" }, 1), false);
-	assert.equal(hook({}, { type: rules.CHECK_DRAG_TYPE, kind: "attribute", uuid: "Actor.a", key: "will" }, 1), false);
+	assert.equal(hook({}, { type: adapter.CHECK_DRAG_TYPE, kind: "attribute", uuid: "Actor.a", key: "will" }, 1), false);
 	await new Promise((r) => setImmediate(r));
 	assert.equal(created[0].name, "A: Lore");
 	assert.equal(created[0].flags.maelstrom.hotbar, "ability|Actor.a|b");
@@ -232,23 +239,33 @@ test("dialog: cancel, preset replaces modifier, preview shows named terms", asyn
 	assert.match(preview.innerHTML, /MAELSTROM.check.term.situation/);
 
 	const readback = readRollForm({ modifier: { value: "1e1" }, preset: { value: "1" }, rollMode: { value: "selfroll" } },
-		rules.parsePresets(rules.DEFAULT_PRESET_TEXT), rules.rollModeOptions());
+		rules.parsePresets(rules.DEFAULT_PRESET_TEXT), adapter.rollModeOptions());
 	assert.deepEqual(readback, { modifier: 10, preset: "", rollMode: "self" }); // 10 does not match Easy (+20)
 });
 
 /* -------------------------------------------- */
 
-test("attribute roll: quick, named terms, armour, conditions, visibility, structured flags", async () => {
+function values(message) {
+	return [...message.data.flavor.matchAll(/class="term-value">([^<]+)</g)].map(match => Number(match[1]));
+}
+
+function assertCard(message, target, outcome) {
+	assert.ok(message.data.flavor.includes('modified:{&quot;value&quot;:' + target + '}'));
+	if (outcome) assert.ok(message.data.flavor.includes('maelstrom-roll-outcome-' + outcome + '"'));
+	assert.equal(message.data.flags, undefined);
+}
+
+test("attribute roll: quick, named terms, armour, conditions, visibility, chat card", async () => {
 	const actor = makeActor({ penalty: -10, encounter: { conditions: [{ attribute: "all", modifier: -5 }] } });
 	rollQueue = [30];
 	await actor.rollAttribute("attack", { modifiers: [{ label: "Sword AS", value: 10 }], itemName: "Sword", quick: true });
 	assert.equal(dialogs.length, 0);
 	const { data, options } = messages[0];
-	assert.deepEqual(data.flags.maelstrom.standalone.terms.map((t) => [t.label, t.value]), [
-		["MAELSTROM.attribute.name.attack", 50], ["MAELSTROM.check.term.armour", -10],
-		["MAELSTROM.check.term.conditions", -5], ["Sword AS", 10]]);
-	assert.equal(data.flags.maelstrom.standalone.target, 45);
-	assert.equal(data.flags.maelstrom.standalone.outcome, "success");
+	assert.deepEqual(values(messages[0]), [50,-10,-5,10]);
+	for (const label of ["MAELSTROM.attribute.name.attack","MAELSTROM.check.term.armour","MAELSTROM.check.term.conditions","Sword AS"]) {
+		assert.ok(data.flavor.includes(label));
+	}
+	assertCard(messages[0],45,"success");
 	assert.deepEqual(options, { messageMode: "public" });
 	assert.match(data.flavor, /maelstrom-roll-terms/);
 	assert.match(data.flavor, /maelstrom-roll-outcome-success/);
@@ -259,7 +276,7 @@ test("attribute roll: quick, named terms, armour, conditions, visibility, struct
 		assert.deepEqual(messages.at(-1).options, { messageMode: mode });
 	}
 	// Armour is physical-only; the "all" condition still applies.
-	assert.deepEqual(messages.at(-1).data.flags.maelstrom.standalone.terms.map((t) => t.value), [60, -5]);
+	assert.deepEqual(values(messages.at(-1)), [60, -5]);
 });
 
 test("attribute roll: dialog result applies preset and visibility; cancel rolls nothing", async () => {
@@ -267,11 +284,9 @@ test("attribute roll: dialog result applies preset and visibility; cancel rolls 
 	dialogAnswers = [{ modifier: -20, preset: "Hard", rollMode: "gm" }];
 	rollQueue = [96];
 	await actor.rollAttribute("attack", { modifiers: [5] });
-	const stored = messages[0].data.flags.maelstrom.standalone;
-	assert.deepEqual(stored.terms.map((t) => t.value), [50, 5, -20]);
-	assert.equal(stored.terms.at(-1).label, "Hard");
-	assert.equal(stored.target, 35);
-	assert.equal(stored.outcome, "criticalfail"); // 96 vs target <= 90
+	assert.deepEqual(values(messages[0]),[50,5,-20]);
+	assert.match(messages[0].data.flavor,/Hard/);
+	assertCard(messages[0],35,"criticalfail");
 	assert.deepEqual(messages[0].options, { messageMode: "gm" });
 	assert.equal(dialogs[0].window.title, "MAELSTROM.roll.outcome.attribute.without.item:{\"attribute\":\"MAELSTROM.attribute.detail.attack\"}");
 
@@ -285,9 +300,7 @@ test("attribute roll: legacy numeric modifiers still stack and floor at zero", a
 	const actor = makeActor({ penalty: -80 });
 	rollQueue = [1];
 	await actor.rollAttribute("attack", { modifiers: [10], quick: true });
-	const stored = messages[0].data.flags.maelstrom.standalone;
-	assert.equal(stored.target, 0);
-	assert.equal(stored.outcome, "fail");
+	assertCard(messages[0],0,"fail");
 	assert.match(messages[0].data.flavor, /preview.floor:{&quot;raw&quot;:-20}/);
 });
 
@@ -296,16 +309,14 @@ test("ability roll: attribute plus rank bonus and fixed modifier", async () => {
 	addAbility(actor, "ab1", { rank: "III", check: { mode: "attribute", attribute: "knowledge", rankBonus: 5, modifier: 2 } });
 	rollQueue = [10];
 	await actor.rollAbility("ab1", { quick: true });
-	const stored = messages[0].data.flags.maelstrom.standalone;
-	assert.equal(stored.kind, "ability");
-	assert.equal(stored.target, 60 + 15 + 2);
-	assert.deepEqual(stored.terms.map((t) => t.value), [60, 15, 2]);
+	assertCard(messages[0],77);
+	assert.deepEqual(values(messages[0]), [60,15,2]);
 	assert.match(messages[0].data.flavor, /check.title:{&quot;name&quot;:&quot;Lore&quot;/);
 
 	// unknown rank text contributes nothing and never evaluates as a formula
 	addAbility(actor, "ab2", { rank: "2d6", check: { mode: "attribute", attribute: "will", rankBonus: 10 } });
 	await actor.rollAbility("ab2", { quick: true });
-	assert.equal(messages[1].data.flags.maelstrom.standalone.target, 40);
+	assertCard(messages[1],40);
 	assert.deepEqual(rolled, ["1d100", "1d100"]);
 });
 
@@ -331,7 +342,7 @@ test("ability formula: rolled as written with visibility, invalid formula warns"
 	await actor.rollAbility("f1");
 	assert.equal(dialogs[0].buttons.length, 2);
 	assert.deepEqual(messages[0].options, { messageMode: "self" });
-	assert.equal(messages[0].data.flags.maelstrom.standalone.formula, "1d6 + 2");
+	assert.equal(rolled[0], "1d6 + 2");
 
 	addAbility(actor, "f2", { check: { mode: "formula", formula: "BAD" } });
 	await actor.rollAbility("f2", { quick: true });
@@ -353,8 +364,8 @@ test("characteristic check: attribute chosen per check, remembered for quick rol
 	rollQueue = [20];
 	await actor.rollCharacteristic("characteristic1", { quick: true });
 	assert.equal(dialogs.length, 1);
-	assert.equal(messages[0].data.flags.maelstrom.standalone.attribute, "will");
-	assert.equal(messages[0].data.flags.maelstrom.standalone.kind, "characteristic");
+	assert.match(messages[0].data.flavor, /attribute.name.will/);
+	assert.match(messages[0].data.flavor, /Brave/);
 
 	await actor.rollCharacteristic("characteristic1", { quick: true });
 	assert.equal(dialogs.length, 1); // reused, no dialog
@@ -362,10 +373,10 @@ test("characteristic check: attribute chosen per check, remembered for quick rol
 
 	dialogAnswers = [{ modifier: 0, preset: "", rollMode: "public", attribute: "knowledge" }];
 	await actor.rollCharacteristic("characteristic1");
-	assert.equal(messages[2].data.flags.maelstrom.standalone.attribute, "knowledge");
+	assert.match(messages[2].data.flavor, /attribute.name.knowledge/);
 	dialogAnswers = [{ modifier: 0, preset: "", rollMode: "public", attribute: "luck" }]; // invalid choice ignored
 	await actor.rollCharacteristic("characteristic1");
-	assert.equal(messages[3].data.flags.maelstrom.standalone.attribute, "knowledge"); // falls back to the previous choice
+	assert.match(messages[3].data.flavor, /attribute.name.knowledge/); // falls back to the previous choice
 
 	await actor.rollCharacteristic("characteristic2", { quick: true }); // blank text
 	await actor.rollCharacteristic("bogus", { quick: true });
@@ -405,6 +416,44 @@ test("standalone blind rolls disable interactive fulfilment before posting on bo
 				assert.deepEqual(message.options,{[key]:value});
 				assert.equal(message.evaluation.allowInteractive,mode !== "blind");
 			}
+		}
+	}
+});
+
+test("targeted attacks share core mode options, blind fulfilment and edition-specific weapon choices", async t => {
+	const actor = makeActor({penalty:-5});
+	const item = {parent:actor,type:"weapon",id:"a",name:"Pistol",system:{
+		attributes:{attack:"attack"},as:10,kind:"firearm",damage:"1d6"
+	}};
+	game.user = {targets:[{document:{uuid:"Scene.s.Token.t",name:"Target",actor:{type:"character",uuid:"Actor.t"}}}]};
+	t.after(() => { delete game.user; });
+	const shot = mode => {
+		dialogAnswers = [{mode,kind:"firearm",route:"missile",situation:"-2"}];
+		return actor.rollAttack(item);
+	};
+	for (const edition of [1,3]) {
+		settings["maelstrom.characterSheet"] = edition;
+		await assert.rejects(shot("public"),/chooseAWeaponType/);
+		assert.doesNotMatch(dialogs.at(-1).content,/value="firearm"/);
+	}
+	settings["maelstrom.characterSheet"] = 2;
+	await shot("unknown");
+	assert.equal(messages.length,0);
+	for (const generation of [13,14]) {
+		game.release.generation = generation;
+		const key = generation === 14 ? "messageMode" : "rollMode";
+		for (const mode of ["blind","self","gm","public"]) {
+			const value = generation === 14 ? mode : mode+"roll";
+			settings["core."+key] = value;
+			const count = messages.length;
+			await shot(value);
+			assert.equal(messages.length,count+1);
+			assert.ok(dialogs.at(-1).content.includes('value="'+value+'" selected'));
+			const {data,options,evaluation} = messages.at(-1);
+			assert.deepEqual(options,{[key]:value});
+			assert.equal(evaluation.allowInteractive,mode !== "blind");
+			assert.equal(data.flags.maelstrom.exchange.stage,mode === "self" ? "practice" : "attack");
+			assert.equal(data.flags.maelstrom.exchange.threshold,53);
 		}
 	}
 });

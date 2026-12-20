@@ -1,3 +1,5 @@
+import { zeroBlank } from "../display.mjs";
+import { edition, autoRoundsEnabled } from "../settings.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
 import { CHECK_DRAG_TYPE } from "../ability-rolls.mjs";
@@ -9,11 +11,6 @@ import {
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
 const { escapeHTML } = foundry.utils;
-
-/** Render a number as its value, or blank for 0/null (legacy zero-blank display). */
-function zeroBlank(value) {
-	return Number.isFinite(value) && value !== 0 ? value : "";
-}
 
 export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 	static DEFAULT_OPTIONS = {
@@ -44,15 +41,6 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	#woundResultHook;
 	#pendingWoundEdit;
 	#submittingDrafts = new WeakSet();
-
-	/** The autoRounds setting is registered by the combat tracker; absent or unreadable means off. */
-	static #autoRoundsEnabled() {
-		try {
-			return game.settings.get(SYSTEM_ID, "autoRounds") === true;
-		} catch {
-			return false;
-		}
-	}
 
 	static woundField(name = "") {
 		if (name === "system.wounds.bloodloss") return { type: "setBleedingCount" };
@@ -212,7 +200,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		context.tabs = this._prepareTabs("primary");
 
 		// Game flavour (1 Domesday / 2 Gothic / 3 Rome): Gothic relabels Favour → Renown
-		const flavour = game.settings.get(SYSTEM_ID, "characterSheet");
+		const flavour = edition();
 		context.favourLabel = game.i18n.localize(
 			flavour === 2 ? "MAELSTROM.character.renown.label" : "MAELSTROM.character.favour.label"
 		);
@@ -423,7 +411,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	/** @this {MaelstromCharacterSheet} */
 	static async onBleedingDamage() {
 		if (!this.isEditable) return;
-		if (MaelstromCharacterSheet.#autoRoundsEnabled()) {
+		if (autoRoundsEnabled()) {
 			const proceed = await foundry.applications.api.DialogV2.confirm({
 				window: { title: game.i18n.localize("MAELSTROM.check.bleed.warning.title") },
 				content: `<p>${escapeHTML(game.i18n.localize("MAELSTROM.check.bleed.warning.content"))}</p>`,

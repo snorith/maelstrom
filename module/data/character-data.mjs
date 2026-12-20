@@ -1,3 +1,4 @@
+import { edition } from "../settings.mjs";
 import { projectWoundJournal } from "../wound-journal.mjs";
 const { fields } = foundry.data;
 
@@ -14,9 +15,6 @@ export const ATTRIBUTES = [
 	"speed",
 	"agility"
 ];
-
-/** Attributes that suffer the armour penalty on rolls. */
-export const PHYSICAL_ATTRIBUTES = ["attack", "missile", "defence", "speed", "agility"];
 
 /** Number of wound slots; the last slot is bloodloss damage. */
 export const WOUND_SLOTS = 11;
@@ -231,7 +229,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		const endurance = this.attributes.endurance.current;
 		return !!this.encounter?.down || this.hp.wounds > endurance ||
 			(this.hp.wounds === endurance && this.previousWounds > endurance &&
-				globalThis.game?.settings?.get("maelstrom","characterSheet") === 1);
+				edition() === 1);
 	}
 
 	get isDead() {

@@ -12,8 +12,9 @@
  * Software License: The MIT License (MIT)
  */
 
-import { attack, correct, renderExchange } from "./apps/combat.mjs";
-import { manage, trackRounds, notifyStatus } from "./apps/recovery.mjs";
+import { correct, renderExchange } from "./documents/combat.mjs";
+import { manage } from "./apps/recovery.mjs";
+import { trackRounds, notifyStatus } from "./recovery-service.mjs";
 import { openCombat } from "./apps/combat-desk.mjs";
 import { registerAbilityRolls } from "./ability-rolls.mjs";
 import { CharacterData } from "./data/character-data.mjs";
@@ -52,7 +53,7 @@ Hooks.once("init", () => {
 	registerMigrationSetting();
 	registerSystemSettings();
 	game.maelstrom ??= {};
-	Object.assign(game.maelstrom, { openCombat, attack, correct, manage });
+	Object.assign(game.maelstrom, { openCombat, attack: (actor, item, counter) => actor.rollAttack(item, counter), correct, manage });
 	registerAbilityRolls();
 	Hooks.on("renderChatMessageHTML", renderExchange);
 	Hooks.on("updateCombat", trackRounds);

@@ -4,7 +4,7 @@ import { combatOutcome, opposed, damageResult, conditionModifier, advanceRound, 
 import { canonical, healDays, validEncounter } from "../module/encounter.mjs";
 import { readWoundJournal, nextWoundRevision, commitWoundRequest } from "../module/wound-journal.mjs";
 import { applyWoundOperation } from "../module/wound-operations.mjs";
-import { trackRounds } from "../module/apps/recovery.mjs";
+import { trackRounds } from "../module/recovery-service.mjs";
 
 const baseline = {wounds:Array(11).fill(0),bloodloss:0};
 function fixture() {

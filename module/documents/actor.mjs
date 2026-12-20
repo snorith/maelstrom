@@ -1,19 +1,16 @@
-import { ATTRIBUTES, PHYSICAL_ATTRIBUTES } from "../data/character-data.mjs";
-import { rollOutcome } from "../rolls.mjs";
+import { edition } from "../settings.mjs";
+import { attack } from "./combat.mjs";
+import { ATTRIBUTES } from "../data/character-data.mjs";
+import { rollOutcome, normalizeTerms, stackNamedTerms, rankBonus } from "../rolls.mjs";
 import { conditionModifier } from "../combat-rules.mjs";
 import {
-	normalizeTerms, stackNamedTerms, renderTermsHTML, rankBonus, defaultRollMode, normalizeRollMode,
+	evaluateRoll, renderTermsHTML, defaultRollMode, normalizeRollMode,
 	messageModeOption, rememberCharacteristicAttribute, recallCharacteristicAttribute
 } from "../ability-rolls.mjs";
 import { getRollModifiers } from "../apps/modifiers-dialog.mjs";
-import { INITIATIVE_FORMULA, SYSTEM_ID } from "../constants.mjs";
+import { INITIATIVE_FORMULA, PHYSICAL_ATTRIBUTES } from "../constants.mjs";
 
 const { escapeHTML } = foundry.utils;
-
-// Foundry only enforces blind fulfilment in toMessage for unevaluated rolls.
-function evaluateRoll(roll, mode) {
-	return roll.evaluate({ allowInteractive: mode !== "blind" && mode !== "blindroll" });
-}
 
 function mergeIndexedWounds(data, current) {
 	if (!Array.isArray(current)) return data;
@@ -38,6 +35,10 @@ function mergeIndexedWounds(data, current) {
 }
 
 export class MaelstromActor extends Actor {
+	rollAttack(item, counter) {
+		return attack(this, item, counter);
+	}
+
 	/** Existing journal history cannot be replaced by an older JSON snapshot. */
 	async importFromJSON(json) {
 		if (this.items?.some((item) => item.getFlag?.("maelstrom", "woundJournal"))) {
@@ -106,7 +107,7 @@ export class MaelstromActor extends Actor {
 			title: (key) => item
 				? game.i18n.format("MAELSTROM.roll.outcome.attribute.with.item", { attribute: attributeLabel(key), item })
 				: game.i18n.format("MAELSTROM.roll.outcome.attribute.without.item", { attribute: attributeLabel(key) }),
-			quick, rollMode, kind: "attribute"
+			quick, rollMode
 		});
 	}
 
@@ -134,7 +135,7 @@ export class MaelstromActor extends Actor {
 		const check = item.system.check;
 		const name = item.name;
 		if (check.mode === "formula") {
-			return this.#rollFormula({ title: name, formula: check.formula, quick, kind: "ability" });
+			return this.#rollFormula({ title: name, formula: check.formula, quick });
 		}
 		if (check.mode !== "attribute" || !check.attribute) {
 			ui.notifications.warn(game.i18n.format("MAELSTROM.check.ability.notRollable", { name }));
@@ -146,7 +147,7 @@ export class MaelstromActor extends Actor {
 			{ label: game.i18n.format("MAELSTROM.check.term.ability", { name }), value: check.modifier }
 		]);
 		return this.#rollTarget({
-			attributeName: check.attribute, extra, quick, kind: "ability",
+			attributeName: check.attribute, extra, quick,
 			title: (key) => game.i18n.format("MAELSTROM.check.title", {
 				name, attribute: game.i18n.localize("MAELSTROM.attribute.detail." + key)
 			})
@@ -174,7 +175,7 @@ export class MaelstromActor extends Actor {
 			attributeChoices: Object.fromEntries(
 				ATTRIBUTES.map((key) => [key, game.i18n.localize("MAELSTROM.attribute.detail." + key)])
 			),
-			quick: quick && valid, kind: "characteristic",
+			quick: quick && valid,
 			title: (key) => game.i18n.format("MAELSTROM.check.title", {
 				name, attribute: game.i18n.localize("MAELSTROM.attribute.detail." + key)
 			}),
@@ -201,12 +202,12 @@ export class MaelstromActor extends Actor {
 		}
 		modifiers.push({
 			label: game.i18n.localize("MAELSTROM.check.term.conditions"),
-			value: conditionModifier(this.system.encounter, attributeName, game.settings.get(SYSTEM_ID, "characterSheet"))
+			value: conditionModifier(this.system.encounter, attributeName, edition())
 		});
 		return { base, modifiers: normalizeTerms([...modifiers, ...extra]) };
 	}
 
-	async #rollTarget({ attributeName, extra = [], title, quick = false, rollMode, kind, attributeChoices, onAttribute }) {
+	async #rollTarget({ attributeName, extra = [], title, quick = false, rollMode, attributeChoices, onAttribute }) {
 		if (this.type !== "character") return;
 		if (!this.system.attributes[attributeName]) {
 			console.error("Maelstrom | Unknown attribute \"" + attributeName + "\"");
@@ -245,17 +246,13 @@ export class MaelstromActor extends Actor {
 		await roll.toMessage(
 			{
 				speaker: ChatMessage.getSpeaker({ actor: this }),
-				flavor,
-				flags: { [SYSTEM_ID]: { standalone: {
-					kind, attribute, target: stacked.total, roll: roll.total, outcome,
-					terms: stacked.terms, actor: this.uuid
-				} } }
+				flavor
 			},
 			messageModeOption(mode)
 		);
 	}
 
-	async #rollFormula({ title, formula, quick, kind }) {
+	async #rollFormula({ title, formula, quick }) {
 		formula = formula?.trim() ?? "";
 		if (!formula) {
 			ui.notifications.warn(game.i18n.format("MAELSTROM.check.formula.missing", { name: title }));
@@ -273,8 +270,7 @@ export class MaelstromActor extends Actor {
 			await roll.toMessage(
 				{
 					speaker: ChatMessage.getSpeaker({ actor: this }),
-					flavor: "<h3>" + escapeHTML(title) + "</h3>",
-					flags: { [SYSTEM_ID]: { standalone: { kind, formula, roll: roll.total, actor: this.uuid } } }
+					flavor: "<h3>" + escapeHTML(title) + "</h3>"
 				},
 				messageModeOption(mode)
 			);

@@ -8,28 +8,14 @@
  * writes derived state itself.
  */
 
-import { SYSTEM_ID } from "../constants.mjs";
+import { autoRoundsEnabled } from "../settings.mjs";
+import { formatSigned, zeroBlank } from "../display.mjs";
+import { MANAGE_ACTIONS } from "./recovery.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { woundStatus } from "../wound-service.mjs";
 
 const { DialogV2 } = foundry.applications.api;
 const { escapeHTML } = foundry.utils;
-
-/** Referee actions handled by game.maelstrom.manage(actor, action). */
-const MANAGE_ACTIONS = ["history", "undo", "bandage", "injury", "downtime", "round", "correction"];
-const MANAGE_BUTTONS = {
-	history: { icon: "fa-history", label: "History" },
-	undo: { icon: "fa-reply", label: "Undo" },
-	bandage: { icon: "fa-bandage", label: "Bandage" },
-	injury: { icon: "fa-notes-medical", label: "Injury" },
-	downtime: { icon: "fa-bed", label: "Downtime" },
-	round: { icon: "fa-stopwatch", label: "Round" },
-	correction: { icon: "fa-wrench", label: "Correction" }
-};
-
-/** Display convention shared with the sheet: 0/null renders blank. */
-const zeroBlank = (value) => (Number.isFinite(value) && value !== 0 ? value : "");
-const signed = (value) => (Number.isFinite(value) ? `${value > 0 ? "+" : ""}${value}` : "");
 
 const deskTitle = (actor) => `${actor.name} — Combat Desk`;
 
@@ -168,7 +154,7 @@ export class CombatDesk extends DialogV2 {
 		const armourBits = [
 			system.armour?.armour?.trim() || null,
 			Number.isFinite(system.armour?.ar) && system.armour.ar !== 0 ? `AR ${system.armour.ar}` : null,
-			Number.isFinite(system.armour?.penalty) && system.armour.penalty !== 0 ? `Penalty ${signed(system.armour.penalty)}` : null
+			Number.isFinite(system.armour?.penalty) && system.armour.penalty !== 0 ? `Penalty ${formatSigned(system.armour.penalty)}` : null
 		].filter(Boolean).join(" · ");
 		if (armourBits) {
 			chips.push(`<span class="desk-chip armour" data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.armour.armour.title"))}">${escapeHTML(armourBits)}</span>`);
@@ -199,7 +185,7 @@ export class CombatDesk extends DialogV2 {
 				<h3 class="desk-heading">Timed injuries &amp; conditions</h3>
 				<ul>${conditions.map((condition) => {
 					const detail = [
-						condition.attribute ? `${escapeHTML(attributeName(condition.attribute))} ${escapeHTML(signed(condition.modifier))}` : escapeHTML(signed(condition.modifier)),
+						condition.attribute ? `${escapeHTML(attributeName(condition.attribute))} ${escapeHTML(formatSigned(condition.modifier))}` : escapeHTML(formatSigned(condition.modifier)),
 						condition.rounds > 0 ? `${condition.rounds} round${condition.rounds === 1 ? "" : "s"}` : "no expiry"
 					].filter(Boolean).join(" · ");
 					return `<li class="desk-condition"><strong>${escapeHTML(condition.label)}</strong><span class="detail">${detail}</span></li>`;
@@ -261,8 +247,7 @@ export class CombatDesk extends DialogV2 {
 			<section class="desk-gm">
 				<h3 class="desk-heading">Referee</h3>
 				<div class="desk-buttons">
-					${MANAGE_ACTIONS.map((action) => {
-						const { icon, label } = MANAGE_BUTTONS[action];
+					${Object.entries(MANAGE_ACTIONS).map(([action, { icon, label }]) => {
 						return `<button type="button" class="desk-btn" data-action="manage" data-manage-action="${action}"
 							data-tooltip="Referee action: ${escapeHTML(label)}"><i class="fas ${icon}" aria-hidden="true"></i>${label}</button>`;
 					}).join("")}
@@ -362,15 +347,6 @@ export class CombatDesk extends DialogV2 {
 		}
 	}
 
-	/** Round automation is optional and may not be registered yet (step 4). */
-	#autoRounds() {
-		try {
-			return game.settings.get(SYSTEM_ID, "autoRounds") === true;
-		} catch {
-			return false;
-		}
-	}
-
 	/** @this {CombatDesk} */
 	static onWeaponAttack(event, target) {
 		if (!this.#canAct()) return;
@@ -420,7 +396,7 @@ export class CombatDesk extends DialogV2 {
 		if (!this.#canAct() || woundStatus(this.actor) !== "ready") return;
 		// With round automation active the tracker also ticks bleeding: confirm
 		// so the explicit tick is a deliberate extra, never an accident (plan).
-		if (this.#autoRounds()) {
+		if (autoRoundsEnabled()) {
 			const confirmed = await DialogV2.confirm({
 				window: { title: game.i18n.localize("MAELSTROM.check.bleed.warning.title") },
 				content: `<p>${escapeHTML(game.i18n.localize("MAELSTROM.check.bleed.warning.content"))}</p>`
@@ -434,7 +410,7 @@ export class CombatDesk extends DialogV2 {
 	static onManage(event, target) {
 		if (!game.user.isGM) return;
 		const action = target.dataset.manageAction;
-		if (!MANAGE_ACTIONS.includes(action)) return;
+		if (!Object.hasOwn(MANAGE_ACTIONS,action)) return;
 		const manage = game.maelstrom?.manage;
 		if (typeof manage !== "function") {
 			ui.notifications.warn(game.i18n.localize("MAELSTROM.check.combatDesk.unavailable"));

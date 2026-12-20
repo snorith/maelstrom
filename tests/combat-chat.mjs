@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import { test } from "node:test";
-import { attack, renderExchange, postRoll } from "../module/apps/combat.mjs";
+import { attack, renderExchange, postRoll } from "../module/documents/combat.mjs";
 import { nextWoundRevision, readWoundJournal } from "../module/wound-journal.mjs";
 
 test("a private reply preserves the original whisper audience and blind flag on 13 and 14", async () => {
@@ -25,13 +25,13 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	const labels=JSON.parse(readFileSync(new URL("../lang/en.json",import.meta.url)));
 	globalThis.game={i18n:{localize:key=>labels[key]},messages,release:{generation:14},user:player,users:{activeGM:gm},socket:{connected:true},
 		settings:{get:(_,key)=>userSettings[key]}};
-	globalThis.foundry={utils:{escapeHTML:String},applications:{api:{DialogV2:{wait:()=>{
+	globalThis.foundry={utils:{escapeHTML:s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;")},applications:{api:{DialogV2:{wait:()=>{
 		assert.ok(dialogs.length,"unexpected prompt");
 		return dialogs.shift();
 	}}}}};
 	globalThis.ui={notifications:{warn:m=>warnings.push(m)}};
 	globalThis.document={createElement:()=>({addEventListener(_,fn){this.click=fn;}})};
-	globalThis.ChatMessage={getSpeaker:()=>({alias:"Hero"})};
+	globalThis.ChatMessage={getSpeaker:()=>({alias:"Tom & Jerry <Jr>"})};
 	globalThis.Roll=class {
 		constructor(formula){this.formula=formula;}
 		async evaluate(){this.total=dice.shift();return this;}
@@ -77,6 +77,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	assert.match(warnings.pop(),/first defence/);
 	let second=messages.get("m1");
 	assert.match(second.flavor,/Result · hit/);
+	assert.match(second.flavor, /Defence against Tom &amp; Jerry &lt;Jr>/);
 	assert.equal(button(second),undefined);
 	game.user=gm;
 	const duplicate = {...second,id:"duplicate"};
