@@ -142,3 +142,58 @@ test("an owner cannot forge a GM encounter event over the wound socket", async (
 	await service.submitWoundOperation(a,operation);
 	assert.equal(a.records.length,1);
 });
+
+test("disconnect releases the GM queue, drops queued work and deduplicates a lost create acknowledgement", {timeout:3000}, async () => {
+	const a = actor();
+	const created = Promise.withResolvers(), late = Promise.withResolvers();
+	const create = a.createEmbeddedDocuments;
+	a.createEmbeddedDocuments = async function (...args) {
+		const result = await create.apply(this,args);
+		created.resolve();
+		await late.promise;
+		return result;
+	};
+	const failed = assert.rejects(service.submitWoundOperation(a,{type:"applyBleeding"}),{code:"retryableWrite"});
+	await created.promise;
+	dispatch("system.maelstrom", { protocol:"wound-journal-v1", kind:"operation", actorUuid:a.uuid,
+		callId:"queued", request:{id:"queued-before-disconnect", operation:{type:"applyBleeding"}} }, "gm");
+	await new Promise(setImmediate);
+	socket.connected = false;
+	dispatch("disconnect");
+	await failed;
+	socket.connected = true;
+	dispatch("connect");
+	a.createEmbeddedDocuments = create;
+	await service.retryWoundOperation(a);
+	assert.equal(a.records.length,1);
+	await service.submitWoundOperation(a,{type:"applyBleeding"});
+	late.resolve();
+	await new Promise(setImmediate);
+	assert.equal(a.records.length,2);
+	assert.equal(a.records[1].flags.maelstrom.woundJournal.state.wounds[10],4);
+	assert.equal(service.woundStatus(a),"ready");
+});
+
+test("a stalled GM read times out before the RPC and cannot create after retry", {timeout:3000}, async t => {
+	t.mock.timers.enable({apis:["setTimeout"]});
+	const a = actor(), gate = Promise.withResolvers();
+	const db = CONFIG.Item.documentClass.database;
+	const read = db.get;
+	t.mock.method(db,"get", async (...args) => {
+		const snapshot = await read(...args);
+		await gate.promise;
+		return snapshot;
+	}, {times:1});
+	let creates = 0;
+	const create = a.createEmbeddedDocuments;
+	a.createEmbeddedDocuments = function (...args) { creates++; return create.apply(this,args); };
+	const failed = assert.rejects(service.submitWoundOperation(a,{type:"applyBleeding"}),{code:"retryableWrite"});
+	await new Promise(setImmediate);
+	t.mock.timers.tick(10000);
+	await failed;
+	await service.retryWoundOperation(a);
+	gate.resolve();
+	await new Promise(setImmediate);
+	assert.equal(creates,1);
+	assert.equal(a.records.length,1);
+});

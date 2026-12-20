@@ -7,6 +7,7 @@ const fail = () => { throw new WoundOperationError("invalidJournal"); };
 export const revisionId = (scope, revision) => woundLeaseId(`journal-v1:${scope}:${revision}`);
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const projections = new WeakMap();
+const total = state => state.wounds.reduce((sum, value) => sum + value, 0);
 
 /** Local derived-data cache only; authoritative commit reads always replay. */
 export function projectWoundJournal(actor, baseline) {
@@ -25,15 +26,7 @@ export function projectWoundJournal(actor, baseline) {
 	if (cached?.signature === signature) return cached.state;
 	const head = readWoundJournal(items, actor.uuid, baseline, overrides);
 	const projection = canonical(head.state);
-	// Direction of travel matters at exactly END in Domesday. Ignore edits
-	// that did not change the total, including rejected receipts.
-	const total = values => values.reduce((sum,value) => sum + value, 0);
-	const current = total(head.state.wounds);
-	for (const entry of head.requests.values()) {
-		if (entry.baseline && total(entry.baseline.wounds) !== current) projection.previousTotal = total(entry.baseline.wounds);
-		const sum = total(entry.state.wounds);
-		if (sum !== current) projection.previousTotal = sum;
-	}
+	if (head.previousTotal !== undefined) projection.previousTotal = head.previousTotal;
 	const state = freezeState(projection);
 	projections.set(actor, { signature, state });
 	return state;
@@ -87,7 +80,7 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 	const heads = new Map();
 	for (const [key, entries] of streams) {
 		entries.sort((a, b) => a.revision - b.revision);
-		let state;
+		let state, previousTotal, beforeLastTotal;
 		const requests = new Map();
 		const history = { events: new Set() };
 		for (const [index, entry] of entries.entries()) {
@@ -97,14 +90,25 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 			if (index === 0) {
 				if (entry.parentScope !== null && typeof entry.parentScope !== "string") fail();
 				state = validState(entry.baseline);
+				previousTotal = entry.baselinePreviousTotal;
+				if (previousTotal !== undefined && !Number.isFinite(previousTotal)) fail();
 			}
 			const next = outcome(state, entry.request.operation, history);
-			if (!next.error) remember(history, entry.revision, state, entry.request.operation);
+			if (!next.error) {
+				// At exactly END Domesday needs the direction of travel. Undo
+				// restores the direction before the accepted change, even when
+				// rejected requests intervened.
+				const prior = previousTotal;
+				if (entry.request.operation.event?.startsWith("undo:")) previousTotal = beforeLastTotal;
+				else if (total(state) !== total(next.state)) previousTotal = total(state);
+				beforeLastTotal = prior;
+				remember(history, entry.revision, state, entry.request.operation);
+			}
 			if (!equal(next.state, entry.state) || next.error !== entry.error) fail();
 			state = next.state;
 			requests.set(entry.request.id, entry);
 		}
-		heads.set(key, { scope: key, revision: entries.length, state,
+		heads.set(key, { scope: key, revision: entries.length, state, previousTotal,
 			parentScope: entries[0].parentScope, history, requests });
 	}
 	if (heads.has(scope)) return heads.get(scope);
@@ -115,16 +119,20 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 	if (leaves.length > 1 || (heads.size && !leaves.length)) fail();
 	const inherited = leaves[0];
 	let state = inherited?.state ?? validState(baseline);
+	let previousTotal = inherited?.previousTotal;
 	// A pre-journal token may already override one or both numeric fields.
 	// Apply those only over history actually inherited from its current base actor,
 	// never over a token journal imported/copied with the token itself.
 	if (inherited && overrides?.baseScopes.includes(inherited.scope)) {
 		const encounter = structuredClone(state.encounter);
-		if (encounter && overrides.wounds) delete encounter.excluded;
+		if (overrides.wounds) {
+			previousTotal = undefined;
+			if (encounter) delete encounter.excluded;
+		}
 		state = validState(canonical({ encounter, wounds: overrides.wounds ? baseline.wounds : state.wounds,
 			bloodloss: overrides.bloodloss ? baseline.bloodloss : state.bloodloss }));
 	}
-	return { scope, revision: 0, state, history: { events: new Set() },
+	return { scope, revision: 0, state, previousTotal, history: { events: new Set() },
 		parentScope: inherited?.scope ?? null, requests: new Map() };
 }
 
@@ -154,6 +162,7 @@ export function nextWoundRevision(head, request) {
 		flags: { maelstrom: { [JOURNAL_FLAG]: {
 			version: 1, scope: head.scope, revision, request: structuredClone(request),
 			...(revision === 1 ? { baseline: head.state, parentScope: head.parentScope } : {}),
+			...(revision === 1 && head.previousTotal !== undefined ? { baselinePreviousTotal: head.previousTotal } : {}),
 			state: next.state, error: next.error
 		} } }
 	};

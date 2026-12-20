@@ -251,3 +251,31 @@ test("Domesday unconsciousness persists at END only when recovering from above i
     previous = value;
   }
 });
+
+test("Domesday undo at END restores consciousness in both directions despite rejected edits", async () => {
+  game.settings = {get: () => 1};
+  const { readWoundJournal, nextWoundRevision } = await import("../module/wound-journal.mjs");
+  class Parent extends DataModel { static TYPES = []; static defineSchema() { return {}; } }
+  for (const start of [19,21]) {
+    const parent = new Parent();
+    parent.uuid = "Actor.Recovery";
+    parent.items = [];
+    const model = new CharacterData({ attributes:{endurance:{orig:20}} }, {parent});
+    const head = () => readWoundJournal(parent.items,parent.uuid,model._source.wounds);
+    function apply(operation) {
+      parent.items.push(nextWoundRevision(head(), {id:"recovery-request-"+parent.items.length,senderId:"gm",operation}));
+      model.prepareDerivedData();
+    }
+    const set = (expectedValue,value) => apply({type:"setWound",slot:0,expectedValue,value});
+    set(0,start);
+    set(start,20);
+    assert.equal(model.isUnconscious,start>20);
+    set(20,40-start);
+    assert.equal(model.isUnconscious,start<20);
+    set(99,1);
+    assert.equal(parent.items.at(-1).flags.maelstrom.woundJournal.error,"conflict");
+    apply({type:"encounter",event:"undo:3",revision:3,before:head().state,after:head().history.last.before,label:"Undo"});
+    assert.equal(model.hp.wounds,20);
+    assert.equal(model.isUnconscious,start>20);
+  }
+});
