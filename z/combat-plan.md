@@ -1,4 +1,4 @@
-Status: wound design cleared separately · rev 4 · see [wound review](wound-review.md) · implementation pending
+Status: reviewed implementation · rev 6 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High, Codex Terra · verification: 74 tests passed, live QA pending
 
 # Combat and recovery
 
@@ -65,3 +65,15 @@ Terra found no outstanding consistency defects. Sonnet 5.5 flagged missing undo 
 
 ### Isolated wound review follow-up
 [Wound operations review](wound-review.md) revision 2 supersedes the preceding wound decisions. In particular, use the last successful local revision plus complete state for encounter comparisons. Physical numbering still includes rejected receipts. Both lifecycle and healing designs cleared the three-model review. This follow-up did not review a build.
+
+### Implementation review, rev 5 → 6
+
+- Terra found chat flags could misrepresent outcomes. Recompute against the message die and current equipment and show the breakdown before GM approval. Terra confirmed the change and ran 16 focused tests.
+- Droid Sonnet 5.5 found duplicate defence and empty downtime writes. Require the first eligible defence before and after prompting and on GM resolution. Avoid unchanged downtime. Sonnet confirmed these changes.
+- Droid GLM 5.3 reported no blockers and ran 73 tests. Its initial dialog observation predates the final desk renderer. The installed Foundry options object is frozen. The desk now implements _renderHTML directly.
+- Devin SWE-2 High broad run blocked on a permission check. Its partial comments on old desk rendering and the missing test renderer were superseded by the current implementation and passing installed-core fixture. Accepted the deterministic round replay check. The completed repository-only review raised fractional fields, a negative slot treated as full, and counterattack cancellation consuming a parent. Explicit integer validation supplements HTML step and validity checks. Treat nonpositive ordinary slots as reusable. Post a counter before committing and store its ID in the winning parent operation. Only that counter can resolve.
+- Host measured a 500-receipt synthetic replay at about 3 ms and 252 KB serialized without conditions. This is a local example, not a bound on world size. Tested Node 24 with Foundry 14.365, including the existing forwarding fixture, template compilation, key and action checks. No live-world or v13 run.
+
+### Implementation confirmation, rev 6
+
+Droid Sonnet 5.5, Droid GLM 5.3 and Devin SWE-2 High all returned clean on the scoped confirmation covering numeric validation, slot reuse, counter cancellation and winning receipt, round replay, first defence and roll verification. Terra separately cleared the chat verification changes. Confirmed the latest build with 74 passing tests, including a cancelled counter, an orphan card, negative slot reuse and deterministic round rejection. Syntax and template checks passed. Checked 15 distinct sheet template actions including core editImage. No live multiplayer run or v13 installation was available for verification. See phase-7-checklist.md for manual coverage.

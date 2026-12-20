@@ -106,6 +106,8 @@ await actor.applyWoundOperation({ type: "setWound", slot: 3, expectedValue: 0, v
 await actor.applyWoundOperation({ type: "setBleedingCount", expectedValue: 2, value: 3 });
 ```
 
+The GM encounter operation also stores bounded combat metadata in revisions. Its comparison uses the latest successful local revision and the complete prior state. The event key is independent of the transport retry ID. Both manual healing and downtime skip marked slots. See [wound operations](z/wound-review.md) for replay, undo, correction and fork semantics. Back up and restart all clients together before the first encounter write. Older clients cannot read the new operation.
+
 Direct numeric `actor.update()` is rejected once the actor has journal records.
 Unrelated document edits and injury notes still work normally. Imports/exports must
 retain the embedded journal items; tools reading raw numeric source alone will see

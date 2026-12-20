@@ -1,6 +1,6 @@
 # Wound operations review
 
-Design only, revision 2. These two contracts supersede conflicting wound notes in combat-plan.md. No production change yet. Existing four operations and v1 histories remain replayable.
+Reviewed design, revision 2. These two contracts supersede conflicting wound notes in combat-plan.md. Implementation tracked in combat-plan.md. Existing four operations and v1 histories remain replayable.
 
 ## A. Event lifecycle
 

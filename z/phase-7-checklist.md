@@ -105,3 +105,12 @@ have both; v14 alone covers most risk.
 - [ ] A world containing a legacy `equipment` item (create one via console:
       `Item.create({name:"t", type:"equipment"})` on a v0.3.x install first) still
       loads and the actor sheet renders (item is valid but not listed)
+
+
+## Combat and recovery smoke tests (Foundry 13 and 14)
+
+- Use a disposable backed-up world, two players and a GM. Check the compact desk in both themes, open it twice, close and reopen. Check linked and unlinked tokens, permission loss and target deletion.
+- Exercise public, self, blind and GM rolls. Confirm the defender sees the appropriate buttons, a non-owner cannot act, and private replies never gain recipients. Test shield selection, a counterattack, special damage, cancellation and simultaneous GM clicks.
+- Check 9 and 10 after armour for sharp, blunt and Gothic firearm hits. Confirm a full track never overwrites a wound. Check injury, exclusion, timed penalty, manual healing, downtime, undo and correction. Repeat after reconnect.
+- Test round automation off and on, duplicate linked tokens, manual bleed confirmation, jump, rewind, GM handover and missed-round recovery. Check one and two-round bandaging.
+- Try Roman rank, custom formula, free-text characteristic, hotbar drag, deleted item and Shift-click. Compare target preview with the chat breakdown.

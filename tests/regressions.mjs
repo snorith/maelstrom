@@ -231,3 +231,23 @@ test("actor tooltips request ownership-filtered notes for both item types", asyn
   const ownerContext = await sheet._prepareContext({});
   assert.match(ownerContext.weapons[0].tooltip, /GM SECRET/);
 });
+
+test("Domesday unconsciousness persists at END only when recovering from above it", async () => {
+  game.settings = {get: () => 1};
+  const { readWoundJournal, nextWoundRevision } = await import("../module/wound-journal.mjs");
+  class Parent extends DataModel { static TYPES = []; static defineSchema() { return {}; } }
+  const parent = new Parent();
+  parent.uuid = "Actor.Recovery";
+  parent.items = [];
+  const model = new CharacterData({ attributes: { endurance: { orig: 20 } } }, {parent});
+  let previous = 0;
+  for (const [value, down] of [[20,false],[21,true],[20,true],[19,false]]) {
+    const head = readWoundJournal(parent.items, parent.uuid, model._source.wounds);
+    parent.items.push(nextWoundRevision(head, {id:"recovery-request-"+head.revision,senderId:"gm",
+      operation:{type:"setWound",slot:0,expectedValue:previous,value}}));
+    model.prepareDerivedData();
+    assert.equal(model.hp.wounds,value);
+    assert.equal(model.isUnconscious,down);
+    previous = value;
+  }
+});

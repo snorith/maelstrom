@@ -194,10 +194,14 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 	prepareDerivedData() {
 		super.prepareDerivedData();
 		this.woundJournalError = null;
+		this.encounter = undefined;
+		this.previousWounds = undefined;
 		const actor = this.parent;
 		try {
 			const state = projectWoundJournal(actor, this._source.wounds);
 			if (state) {
+				this.encounter = state.encounter;
+				this.previousWounds = state.previousTotal;
 				this.wounds.wounds = [...state.wounds];
 				this.wounds.bloodloss = state.bloodloss;
 			}
@@ -224,10 +228,13 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 	}
 
 	get isUnconscious() {
-		return this.hp.wounds > this.attributes.endurance.current;
+		const endurance = this.attributes.endurance.current;
+		return !!this.encounter?.down || this.hp.wounds > endurance ||
+			(this.hp.wounds === endurance && this.previousWounds > endurance &&
+				globalThis.game?.settings?.get("maelstrom","characterSheet") === 1);
 	}
 
 	get isDead() {
-		return this.hp.wounds > this.hp.max;
+		return !!this.encounter?.dead || this.hp.wounds > this.hp.max;
 	}
 }

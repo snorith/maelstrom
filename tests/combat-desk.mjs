@@ -1,0 +1,48 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {resolve} from "node:path";
+import vm from "node:vm";
+
+// Exercise the installed core's button and content parsing against a narrow
+// Application stub. Browser layout and event dispatch still require a world.
+const app = process.env.FOUNDRY_APP_PATH;
+const source = await readFile(resolve(app,"client/applications/api/dialog.mjs"),"utf8");
+const escapeHTML = text => String(text).replaceAll("<","&lt;");
+globalThis.foundry = {utils:{mergeObject:Object.assign,escapeHTML,cleanHTML:String,getType:()=> "string"},
+	data:{fields:{}},abstract:{TypeDataModel:class {}},applications:{api:{},instances:new Map()}};
+class Shell {
+	constructor(opts) {this.options=this._initializeApplicationOptions(opts);}
+	_initializeApplicationOptions(opts) {
+		const defaults=this.constructor.DEFAULT_OPTIONS;
+		return {...defaults,...opts,actions:{...defaults.actions}};
+	}
+	async _prepareContext(){return {};}
+	_renderButtons(){return "";}
+	async render(){this.markup=(await this._renderHTML({},{})).innerHTML;}
+}
+const start=source.indexOf("_initializeApplicationOptions(options) {");
+assert.notEqual(start,-1);
+const method=source.slice(start,source.indexOf("\n  }",start)+4);
+foundry.applications.api.DialogV2=vm.runInNewContext("(class Dialog extends Shell { static DEFAULT_OPTIONS = {}; "+method+" })",{Shell,foundry});
+globalThis.game={user:{isGM:true},users:{activeGM:{}},socket:{connected:true},
+	i18n:{localize:s=>s,format:s=>s}};
+globalThis.document={createElement:()=>({addEventListener(){}})};
+globalThis.ui={notifications:{error:assert.fail}};
+const {openCombat}=await import("../module/apps/combat-desk.mjs");
+
+test("desk opens with valid dialog options, escaped weapon actions and GM controls",async()=>{
+	const actor={isOwner:true,documentName:"Actor",type:"character",name:"Hero",uuid:"Actor.test",
+		system:{hp:{value:1,max:10,wounds:9},wounds:{wounds:Array(11).fill(0)}},
+		items:[{type:"weapon",id:"item",name:"<weapon>",system:{damage:"1d6"}}]};
+	const desk=await openCombat(actor);
+	assert.match(desk.markup,/&lt;weapon>/);
+	assert.match(desk.markup,/data-manage-action="correction"/);
+	assert.ok(Object.keys(desk.options.buttons).length);
+	for(const [,action]of desk.markup.matchAll(/data-action="(\w+)"/g))assert.equal(typeof desk.options.actions[action],"function");
+	game.user.isGM=false;
+	await desk.render();
+	assert.doesNotMatch(desk.markup,/data-manage-action/);
+	actor.isOwner=false;
+	assert.equal(await openCombat(actor),undefined);
+});

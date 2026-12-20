@@ -1,3 +1,4 @@
+import { canonical, healStep, validEncounter } from "./encounter.mjs";
 /**
  * Pure wound operations shared by clients and the GM coordinator.
  * These rules do not perform document writes or confer actor permissions.
@@ -21,6 +22,9 @@ export function validateWoundOperation(operation) {
 	}
 	let keys;
 	switch (operation.type) {
+		case "encounter":
+			if (!validEncounter(operation)) throw new WoundOperationError("invalidOperation");
+			return;
 		case "healAll":
 		case "applyBleeding":
 			keys = ["type"];
@@ -60,11 +64,12 @@ export function applyWoundOperation(state, operation) {
 		|| !finiteOrNull(state.bloodloss)) {
 		throw new WoundOperationError("invalidState");
 	}
-	const next = { wounds: [...state.wounds], bloodloss: state.bloodloss };
+	const next = canonical(state);
 	switch (operation.type) {
 		case "healAll":
-			next.wounds = next.wounds.map((value) => value > 0 ? value - 1 : 0);
+			Object.assign(next, healStep(state));
 			break;
+		case "encounter": throw new WoundOperationError("invalidOperation"); // requires journal history
 		case "applyBleeding":
 			if (next.bloodloss > 0) next.wounds[10] = (next.wounds[10] ?? 0) + next.bloodloss;
 			break;
@@ -73,6 +78,9 @@ export function applyWoundOperation(state, operation) {
 				throw new WoundOperationError("conflict");
 			}
 			next.wounds[operation.slot] = operation.value;
+			if (!(operation.value > 0) && next.encounter?.excluded) {
+				next.encounter.excluded = next.encounter.excluded.filter(i => i !== operation.slot);
+			}
 			break;
 		case "setBleedingCount":
 			if (!sameValue(next.bloodloss, operation.expectedValue)) {
@@ -83,5 +91,5 @@ export function applyWoundOperation(state, operation) {
 	if (!Number.isFinite(next.wounds.reduce((total, value) => total + (value ?? 0), 0))) {
 		throw new WoundOperationError("invalidState");
 	}
-	return next;
+	return canonical(next);
 }

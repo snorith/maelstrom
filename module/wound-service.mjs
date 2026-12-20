@@ -14,9 +14,9 @@ const actorQueues = new Map();
 const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending"]);
 const codeError = (code) => new WoundOperationError(code);
 const storageKey = () => `${SYSTEM_ID}.wounds.${game.world.id}.${game.user.id}`;
-const canEdit = (actor, userId) => {
+const canEdit = (actor, userId, operation) => {
 	const user = game.users.get(userId);
-	return !!user?.active && actor.testUserPermission(user, "OWNER");
+	return !!user?.active && (operation?.type !== "encounter" || user.isGM) && actor.testUserPermission(user, "OWNER");
 };
 const changed = (actor) => Hooks.callAll("maelstromWoundStatus", actor);
 const save = () => sessionStorage.setItem(storageKey(), JSON.stringify([...unresolved]));
@@ -62,7 +62,7 @@ async function receive(message, senderId) {
 	try {
 		const actor = await resolveActor(message.actorUuid);
 		if (!actor) throw codeError("invalidActor");
-		if (!canEdit(actor, senderId)) throw codeError("permissionDenied");
+		if (!canEdit(actor, senderId, message.request?.operation)) throw codeError("permissionDenied");
 		const request = { id: message.request?.id, operation: message.request?.operation, senderId };
 		// Serialize the entire read/propose/create loop locally. Deterministic
 		// revision IDs still arbitrate other GM windows and late writes.
@@ -72,7 +72,7 @@ async function receive(message, senderId) {
 			create: (record) => createWoundRevision(actor, record),
 			canWrite: () => {
 				if (!game.socket.connected || !game.user.isGM) throw codeError("retryableWrite");
-				return canEdit(actor, senderId);
+				return canEdit(actor, senderId, message.request?.operation);
 			}
 		}, actor.uuid, request));
 		const tail = work.catch(() => {});
@@ -164,6 +164,7 @@ async function send(actor, request) {
 
 export async function submitWoundOperation(actor, operation) {
 	validateWoundOperation(operation);
+	if (operation.type === "encounter" && !game.user.isGM) throw codeError("permissionDenied");
 	if (unresolved.has(actor.uuid)) throw codeError("pending");
 	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation };
 	unresolved.set(actor.uuid, request);

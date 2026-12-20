@@ -120,3 +120,25 @@ test("service initializes from stored values before their client broadcast and t
 	await service.submitWoundOperation(a, { type: "applyBleeding" });
 	assert.equal(a.records[1].flags.maelstrom.woundJournal.state.wounds[10], 10, "existing journal ignores mutable legacy numerics");
 });
+
+test("an owner cannot forge a GM encounter event over the wound socket", async () => {
+	const a = actor();
+	users.set("owner", {id:"owner",active:true,isGM:false});
+	const operation = {type:"encounter",event:"round:test:1",label:"Round",revision:0,
+		before:a.system.wounds,after:{wounds:[...Array(10).fill(0),2],bloodloss:2}};
+	const reply = new Promise(resolve => {
+		const handler = m => {
+			if (m.kind === "reply" && m.callId === "forged") {
+				socket.off("system.maelstrom",handler);
+				resolve(m);
+			}
+		};
+		socket.on("system.maelstrom",handler);
+	});
+	dispatch("system.maelstrom",{protocol:"wound-journal-v1",kind:"operation",actorUuid:a.uuid,callId:"forged",
+		request:{id:"owner-forged-event",operation}},"owner");
+	assert.equal((await reply).error,"permissionDenied");
+	assert.equal(a.records.length,0);
+	await service.submitWoundOperation(a,operation);
+	assert.equal(a.records.length,1);
+});

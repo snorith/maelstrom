@@ -55,6 +55,24 @@ export class MaelstromAbilitySheet extends MaelstromItemSheetBase {
 		attributes: { template: `systems/${SYSTEM_ID}/templates/item/ability-attributes.hbs`, scrollable: [""] },
 		description: { template: `systems/${SYSTEM_ID}/templates/item/item-description.hbs`, scrollable: [""] }
 	};
+
+	async _prepareContext(options) {
+		const context = await super._prepareContext(options);
+		const check = this.item.system.check;
+		const label = (key) => game.i18n.localize(key);
+		context.checkModeChoices = {
+			none: label("MAELSTROM.check.mode.none"),
+			attribute: label("MAELSTROM.check.mode.attribute"),
+			formula: label("MAELSTROM.check.mode.formula")
+		};
+		context.checkAttributeChoices = {
+			"": label("MAELSTROM.check.attribute.choose"),
+			...Object.fromEntries(ATTRIBUTES.map((key) => [key, label(`MAELSTROM.attribute.name.${key}`)]))
+		};
+		context.showAttributeCheck = check.mode === "attribute";
+		context.showFormulaCheck = check.mode === "formula";
+		return context;
+	}
 }
 
 export class MaelstromWeaponSheet extends MaelstromItemSheetBase {
@@ -67,6 +85,7 @@ export class MaelstromWeaponSheet extends MaelstromItemSheetBase {
 
 	async _prepareContext(options) {
 		const context = await super._prepareContext(options);
+		context.damageTypes = { "":"Ask on attack", sharp:"Edged / pointed", blunt:"Blunt", firearm:"Firearm (Gothic)", other:"Other" };
 		// Localized choices for the attack/defence attribute selects
 		context.attributeChoices = Object.fromEntries(
 			ATTRIBUTES.map((key) => [key, game.i18n.localize(`MAELSTROM.attribute.name.${key}`)])
