@@ -12,6 +12,11 @@
  * Software License: The MIT License (MIT)
  */
 
+import { correct, renderExchange } from "./documents/combat.mjs";
+import { manage } from "./apps/recovery.mjs";
+import { trackRounds, notifyStatus } from "./recovery-service.mjs";
+import { openCombat } from "./apps/combat-desk.mjs";
+import { registerAbilityRolls } from "./ability-rolls.mjs";
 import { CharacterData } from "./data/character-data.mjs";
 import { AbilityData } from "./data/ability-data.mjs";
 import { WeaponData } from "./data/weapon-data.mjs";
@@ -47,6 +52,12 @@ Hooks.once("init", () => {
 
 	registerMigrationSetting();
 	registerSystemSettings();
+	game.maelstrom ??= {};
+	Object.assign(game.maelstrom, { openCombat, attack: (actor, item, counter) => actor.rollAttack(item, counter), correct, manage });
+	registerAbilityRolls();
+	Hooks.on("renderChatMessageHTML", renderExchange);
+	Hooks.on("updateCombat", trackRounds);
+	Hooks.on("createItem", notifyStatus);
 
 	const { Actors, Items } = foundry.documents.collections;
 	Actors.registerSheet(SYSTEM_ID, MaelstromCharacterSheet, {
@@ -67,6 +78,11 @@ Hooks.once("init", () => {
 });
 
 function registerSystemSettings() {
+	game.settings.register(SYSTEM_ID, "autoRounds", {
+		name: "Automatic combat rounds",
+		hint: "The active GM applies bleeding, bandaging, stun and timed effects when a round ends.",
+		scope: "world", config: true, type: Boolean, default: false
+	});
 	game.settings.register(SYSTEM_ID, "characterSheet", {
 		name: "MAELSTROM.settings.characterSheet.name",
 		hint: "MAELSTROM.settings.characterSheet.hint",

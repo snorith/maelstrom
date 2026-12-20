@@ -120,3 +120,80 @@ test("service initializes from stored values before their client broadcast and t
 	await service.submitWoundOperation(a, { type: "applyBleeding" });
 	assert.equal(a.records[1].flags.maelstrom.woundJournal.state.wounds[10], 10, "existing journal ignores mutable legacy numerics");
 });
+
+test("an owner cannot forge a GM encounter event over the wound socket", async () => {
+	const a = actor();
+	users.set("owner", {id:"owner",active:true,isGM:false});
+	const operation = {type:"encounter",event:"round:test:1",label:"Round",revision:0,
+		before:a.system.wounds,after:{wounds:[...Array(10).fill(0),2],bloodloss:2}};
+	const reply = new Promise(resolve => {
+		const handler = m => {
+			if (m.kind === "reply" && m.callId === "forged") {
+				socket.off("system.maelstrom",handler);
+				resolve(m);
+			}
+		};
+		socket.on("system.maelstrom",handler);
+	});
+	dispatch("system.maelstrom",{protocol:"wound-journal-v1",kind:"operation",actorUuid:a.uuid,callId:"forged",
+		request:{id:"owner-forged-event",operation}},"owner");
+	assert.equal((await reply).error,"permissionDenied");
+	assert.equal(a.records.length,0);
+	await service.submitWoundOperation(a,operation);
+	assert.equal(a.records.length,1);
+});
+
+test("disconnect releases the GM queue, drops queued work and deduplicates a lost create acknowledgement", {timeout:3000}, async () => {
+	const a = actor();
+	const created = Promise.withResolvers(), late = Promise.withResolvers();
+	const create = a.createEmbeddedDocuments;
+	a.createEmbeddedDocuments = async function (...args) {
+		const result = await create.apply(this,args);
+		created.resolve();
+		await late.promise;
+		return result;
+	};
+	const failed = assert.rejects(service.submitWoundOperation(a,{type:"applyBleeding"}),{code:"retryableWrite"});
+	await created.promise;
+	dispatch("system.maelstrom", { protocol:"wound-journal-v1", kind:"operation", actorUuid:a.uuid,
+		callId:"queued", request:{id:"queued-before-disconnect", operation:{type:"applyBleeding"}} }, "gm");
+	await new Promise(setImmediate);
+	socket.connected = false;
+	dispatch("disconnect");
+	await failed;
+	socket.connected = true;
+	dispatch("connect");
+	a.createEmbeddedDocuments = create;
+	await service.retryWoundOperation(a);
+	assert.equal(a.records.length,1);
+	await service.submitWoundOperation(a,{type:"applyBleeding"});
+	late.resolve();
+	await new Promise(setImmediate);
+	assert.equal(a.records.length,2);
+	assert.equal(a.records[1].flags.maelstrom.woundJournal.state.wounds[10],4);
+	assert.equal(service.woundStatus(a),"ready");
+});
+
+test("a stalled GM read times out before the RPC and cannot create after retry", {timeout:3000}, async t => {
+	t.mock.timers.enable({apis:["setTimeout"]});
+	const a = actor(), gate = Promise.withResolvers();
+	const db = CONFIG.Item.documentClass.database;
+	const read = db.get;
+	t.mock.method(db,"get", async (...args) => {
+		const snapshot = await read(...args);
+		await gate.promise;
+		return snapshot;
+	}, {times:1});
+	let creates = 0;
+	const create = a.createEmbeddedDocuments;
+	a.createEmbeddedDocuments = function (...args) { creates++; return create.apply(this,args); };
+	const failed = assert.rejects(service.submitWoundOperation(a,{type:"applyBleeding"}),{code:"retryableWrite"});
+	await new Promise(setImmediate);
+	t.mock.timers.tick(10000);
+	await failed;
+	await service.retryWoundOperation(a);
+	gate.resolve();
+	await new Promise(setImmediate);
+	assert.equal(creates,1);
+	assert.equal(a.records.length,1);
+});

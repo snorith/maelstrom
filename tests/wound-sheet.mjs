@@ -57,7 +57,7 @@ function fixture() {
 	const sheet = new MaelstromCharacterSheet(actor);
 	const render = async (value = "") => {
 		const input = { name: "system.wounds.wounds.0", value, defaultValue: value, isConnected: true };
-		sheet.element = { querySelectorAll: () => [input] };
+		sheet.element = { querySelectorAll: selector => selector === "[data-drag-kind]" ? [] : [input] };
 		await sheet._onRender({}, {});
 		return input;
 	};

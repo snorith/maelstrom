@@ -1,0 +1,142 @@
+import { woundRequestId } from "../wound-ids.mjs";
+import { healDays } from "../encounter.mjs";
+import { canRest, healingInterval } from "../combat-rules.mjs";
+import { headFor, commit, tick } from "../recovery-service.mjs";
+import { edition } from "../settings.mjs";
+import { escapeHTML } from "../display.mjs";
+
+export const number = (name, title, value = 0, min = 0, max = 10000) =>
+	`<label>${escapeHTML(title)}<input type="number" step="1" required name="${name}" value="${escapeHTML(value)}" min="${min}" max="${max}"></label>`;
+export const select = (name, title, choices, current) =>
+	`<label>${escapeHTML(title)}<select name="${name}">${Object.entries(choices).map(([v,t]) =>
+		`<option value="${escapeHTML(v)}" ${v === current ? "selected" : ""}>${escapeHTML(t)}</option>`).join("")}</select></label>`;
+
+export async function ask(title, content, label = game.i18n.localize("MAELSTROM.combat.continue")) {
+	return foundry.applications.api.DialogV2.wait({
+		window: { title }, content: '<div class="flexcol" style="gap:8px">' + content + '</div>',
+		rejectClose: false, buttons: [
+			{ action: "continue", label, callback: (_,button) => {
+				const invalidNumber = Array.from(button.form.querySelectorAll('input[type="number"]'))
+					.some(input => !Number.isSafeInteger(input.valueAsNumber));
+				if (invalidNumber || !button.form.checkValidity()) {
+					ui.notifications.warn(game.i18n.localize("MAELSTROM.combat.invalidOrMissingFieldNoChangesApplied"));
+					return false;
+				}
+				return Object.fromEntries(new FormData(button.form));
+			} },
+			{ action: "cancel", label: game.i18n.localize("MAELSTROM.combat.cancel"), type:"button", callback: () => false }
+		]
+	});
+}
+
+function profile(state) {
+	return state.wounds.slice(0,10).map(n => n || "–").join(" / ") + " + " + (state.wounds[10] || 0);
+}
+
+function journal(head) {
+	return Array.from(head.requests.values()).reverse().map(entry =>
+		`<p>#${entry.revision} · ${escapeHTML(entry.request.operation.label ?? entry.request.operation.type)}
+		${entry.error ? " (rejected)" : ""}<br>${profile(entry.state)}</p>`).join("") || "No local revisions";
+}
+
+export function injuryFields(actor, suggestion = "") {
+	return `<label>Injury or effect<input name="note" maxlength="240" value="${escapeHTML(suggestion)}"></label>`
+		+ select("attribute",game.i18n.localize("MAELSTROM.combat.appliesTo"),Object.fromEntries(["all", ...Object.keys(actor.system.attributes)].map(k => [k,k])))
+		+ number("modifier",game.i18n.localize("MAELSTROM.combat.rollModifier"),0,-1000,1000) + number("rounds",game.i18n.localize("MAELSTROM.combat.roundBoundariesUntilExpiry0UntilTreated"));
+}
+
+export function addCondition(e, data) {
+	if (!data.note?.trim()) return;
+	(e.conditions ??= []).push({label:data.note.trim(), attribute:data.attribute, modifier:+data.modifier, rounds:+data.rounds});
+}
+
+async function injuries(actor, head, next, e) {
+	const conditions = e.conditions ?? [];
+	const slots = Object.fromEntries(next.wounds.slice(0,10).flatMap((n,i) => n > 0 ?
+		[[String(i), "Wound " + (i+1) + (e.excluded?.includes(i) ? " (excluded)" : "")]] : []));
+	const data = await ask(game.i18n.localize("MAELSTROM.combat.injuriesAndTreatment"), injuryFields(actor)
+		+ select("remove",game.i18n.localize("MAELSTROM.combat.treatRemove"),{"": "Keep existing effects", ...Object.fromEntries(conditions.map((c,i) => [i,c.label]))},"")
+		+ select("slot",game.i18n.localize("MAELSTROM.combat.toggleHealingExclusion"),{"":"No change", ...slots},"")
+		+ number("stun",game.i18n.localize("MAELSTROM.combat.roundBoundariesUntilStunEnds"),e.stun ?? 0)
+		+ number("bandage",game.i18n.localize("MAELSTROM.combat.roundsLeftToBandage"),e.bandage ?? 0,0,2)
+		+ select("status",game.i18n.localize("MAELSTROM.combat.override"), {normal:game.i18n.localize("MAELSTROM.combat.useWoundTotal"),down:game.i18n.localize("MAELSTROM.combat.unconscious"),dead:game.i18n.localize("MAELSTROM.combat.dead")},e.dead?"dead":e.down?"down":"normal"), game.i18n.localize("MAELSTROM.combat.save"));
+	if (!data) return;
+	if (data.remove !== "") conditions.splice(+data.remove,1);
+	addCondition(e,data);
+	if (data.slot !== "") {
+		const indices = new Set(e.excluded);
+		if (!indices.delete(+data.slot)) indices.add(+data.slot);
+		e.excluded = [...indices].sort((a,b)=>a-b);
+	}
+	e.stun = +data.stun;
+	e.bandage = +data.bandage;
+	e.down = data.status === "down";
+	e.dead = data.status === "dead";
+	return commit(actor,head,next,game.i18n.localize("MAELSTROM.combat.injuryTreatment"));
+}
+
+/** One registry supplies both the desk buttons and the GM-only dispatcher. */
+export const MANAGE_ACTIONS = {
+	history: { icon: "fa-history", label: "History", run: (_actor, head) =>
+		ask(game.i18n.localize("MAELSTROM.combat.localWoundHistory"), journal(head), game.i18n.localize("MAELSTROM.combat.close")) },
+	undo: { icon: "fa-reply", label: "Undo", run: undo },
+	bandage: { icon: "fa-bandage", label: "Bandage", run: bandage },
+	injury: { icon: "fa-notes-medical", label: "Injury", run: injuries },
+	downtime: { icon: "fa-bed", label: "Downtime", run: downtime },
+	round: { icon: "fa-stopwatch", label: "Round", run: processRound },
+	correction: { icon: "fa-wrench", label: "Correction", run: correction }
+};
+
+export async function manage(actor, action) {
+	if (!game.user.isGM || !Object.hasOwn(MANAGE_ACTIONS, action)) return;
+	const head = headFor(actor);
+	const next = structuredClone(head.state);
+	const encounter = next.encounter ??= {};
+	return MANAGE_ACTIONS[action].run(actor, head, next, encounter);
+}
+
+async function undo(actor, head) {
+	const last = head.history.last;
+	if (!last || last.kind === "undo") throw new Error(game.i18n.localize("MAELSTROM.combat.noEligibleRevision"));
+	if (await ask("Undo revision " + last.revision, "Restore wounds and conditions to " + profile(last.before) + "?", game.i18n.localize("MAELSTROM.combat.restore")))
+		return commit(actor,head,last.before,"Undo #" + last.revision,"undo:" + last.revision);
+}
+
+async function correction(actor, head) {
+	const last = head.history.last;
+	if (last?.kind !== "undo" || !last.root) throw new Error(game.i18n.localize("MAELSTROM.combat.undoTheAttackFirstAnInterveningSuccessful"));
+	return game.maelstrom.correct(actor,head,last);
+}
+
+async function bandage(actor, head, next, e) {
+	if (!(next.bloodloss > 0) || e.bandage) throw new Error(game.i18n.localize("MAELSTROM.combat.requiresAnUntreatedBleedAndNoBandage"));
+	const data = await ask(game.i18n.localize("MAELSTROM.combat.bandageOneBleedingWound"),select("training",game.i18n.localize("MAELSTROM.combat.treatment"),{
+		trained:edition() === 2 ? game.i18n.localize("MAELSTROM.combat.medicineOrSurgery") : game.i18n.localize("MAELSTROM.combat.medicine"), untrained:game.i18n.localize("MAELSTROM.combat.untrained")
+	}) + (edition() === 3 ? '<label><input type="checkbox" name="save">Untrained saving throw passed</label>' : ""));
+	if (!data) return;
+	if (edition() === 3 && data.training === "untrained" && !data.save) throw new Error(game.i18n.localize("MAELSTROM.combat.resolveTheRequiredSavingThrowFirst"));
+	e.bandage = data.training === "trained" ? 1 : 2;
+	return commit(actor,head,next,game.i18n.localize("MAELSTROM.combat.bandageStarted"));
+}
+
+async function downtime(actor, head, next) {
+	if (!canRest(next) || actor.system.isDead) throw new Error(game.i18n.localize("MAELSTROM.combat.resolveBleedingRoundEffectsAndDeathBefore"));
+	const data = await ask(game.i18n.localize("MAELSTROM.combat.downtime"),number("days",game.i18n.localize("MAELSTROM.combat.elapsedDays"),1,1,3660)
+		+ '<label><input type="checkbox" name="rest" checked>Resting</label><label><input type="checkbox" name="care">Daily qualified care</label>');
+	if (!data) return;
+	const interval = healingInterval(edition(),!!data.rest,!!data.care);
+	const days = +data.days;
+	if (days < interval) throw new Error("No complete interval. Carry forward " + days + " days.");
+	const after = healDays(head.state,days,interval);
+	if (JSON.stringify(after) === JSON.stringify(head.state)) return ui.notifications.info(game.i18n.localize("MAELSTROM.combat.noHealing"));
+	if (await ask(game.i18n.localize("MAELSTROM.combat.confirmRecovery"),`${profile(head.state)} → ${profile(after)}<p>One point per ${interval} day(s). Carry forward ${days%interval} day(s) manually.</p>`,game.i18n.localize("MAELSTROM.combat.heal")))
+		return commit(actor,head,after,"Recovery over " + days + " days","rest:" + woundRequestId(),{days,interval});
+}
+
+async function processRound(actor) {
+	const combat = game.combat;
+	if (!(combat?.round > 1)) throw new Error(game.i18n.localize("MAELSTROM.combat.noCompletedRound"));
+	const data = await ask(game.i18n.localize("MAELSTROM.combat.processMissedRound"),number("round",game.i18n.localize("MAELSTROM.combat.completedRound"),combat.round-1,1,combat.round-1)
+		+ game.i18n.localize("MAELSTROM.combat.appliesToTheCurrentWoundProfileCheck"));
+	if (data && +data.round < combat.round && +data.round > 0) return tick(actor,combat.id,+data.round);
+}

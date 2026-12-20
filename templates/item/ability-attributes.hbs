@@ -11,4 +11,43 @@
 			</label>
 		</div>
 	</div>
+
+	<fieldset class="ability-check">
+		<legend>{{localize "MAELSTROM.check.legend"}}</legend>
+		<div class="grid grid-2col">
+			<div class="resource">
+				<label data-tooltip="{{localize 'MAELSTROM.check.mode.title'}}">{{localize "MAELSTROM.check.mode.label"}}
+					<select name="system.check.mode" class="check-mode">
+						{{selectOptions checkModeChoices selected=system.check.mode}}
+					</select>
+				</label>
+			</div>
+			{{#if showAttributeCheck}}
+				<div class="resource">
+					<label>{{localize "MAELSTROM.check.attribute.label"}}
+						<select name="system.check.attribute" class="check-attribute">
+							{{selectOptions checkAttributeChoices selected=system.check.attribute}}
+						</select>
+					</label>
+				</div>
+				<div class="resource">
+					<label data-tooltip="{{localize 'MAELSTROM.check.rankBonus.title'}}">{{localize "MAELSTROM.check.rankBonus.label"}}
+						<input type="number" step="1" name="system.check.rankBonus" value="{{system.check.rankBonus}}" class="check-rank-bonus"/>
+					</label>
+				</div>
+				<div class="resource">
+					<label data-tooltip="{{localize 'MAELSTROM.check.modifier.title'}}">{{localize "MAELSTROM.check.modifier.label"}}
+						<input type="number" step="1" name="system.check.modifier" value="{{system.check.modifier}}" class="check-modifier"/>
+					</label>
+				</div>
+			{{/if}}
+			{{#if showFormulaCheck}}
+				<div class="resource">
+					<label data-tooltip="{{localize 'MAELSTROM.check.formula.title'}}">{{localize "MAELSTROM.check.formula.label"}}
+						<input type="text" name="system.check.formula" value="{{system.check.formula}}" class="check-formula"/>
+					</label>
+				</div>
+			{{/if}}
+		</div>
+	</fieldset>
 </section>

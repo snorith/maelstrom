@@ -1,5 +1,8 @@
+import { zeroBlank } from "../display.mjs";
+import { edition, autoRoundsEnabled } from "../settings.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
+import { CHECK_DRAG_TYPE } from "../ability-rolls.mjs";
 import {
 	woundStatus, retryWoundOperation, discardWoundRequest, woundCoordinatorControls,
 	pendingWoundOperation
@@ -8,11 +11,6 @@ import {
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
 const { escapeHTML } = foundry.utils;
-
-/** Render a number as its value, or blank for 0/null (legacy zero-blank display). */
-function zeroBlank(value) {
-	return Number.isFinite(value) && value !== 0 ? value : "";
-}
 
 export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 	static DEFAULT_OPTIONS = {
@@ -25,6 +23,9 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 			rollWeapon: MaelstromCharacterSheet.onRollWeapon,
 			rollDamage: MaelstromCharacterSheet.onRollDamage,
 			rollInitiative: MaelstromCharacterSheet.onRollInitiative,
+			rollAbility: MaelstromCharacterSheet.onRollAbility,
+			rollCharacteristic: MaelstromCharacterSheet.onRollCharacteristic,
+			combatDesk: MaelstromCharacterSheet.onCombatDesk,
 			healWounds: MaelstromCharacterSheet.onHealWounds,
 			bleedingDamage: MaelstromCharacterSheet.onBleedingDamage,
 			retryWounds: MaelstromCharacterSheet.onRetryWounds,
@@ -58,6 +59,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 			if (this.#woundDrafts.get(edit.field) === edit.draft) this.#woundDrafts.delete(edit.field);
 			this.#pendingWoundEdit = undefined;
 		});
+		this.#bindCheckDrag();
 		for (const input of this.element.querySelectorAll("input[name]")) {
 			if (!MaelstromCharacterSheet.woundField(input.name)) continue;
 			const baseline = input.value === "" ? null : Number(input.value);
@@ -75,6 +77,29 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 				}
 			};
 			input.disabled = !this.isEditable || woundStatus(this.actor) !== "ready";
+		}
+	}
+
+	/**
+	 * Attribute, characteristic and ability rows drag a payload the hotbar turns
+	 * into a UUID-addressed macro. Plain DOM listeners: these rows are not part
+	 * of the sheet's item drag/sort wiring.
+	 */
+	#bindCheckDrag() {
+		if (!this.isEditable) return;
+		for (const element of this.element.querySelectorAll("[data-drag-kind]")) {
+			if (element.dataset.checkDragReady) continue;
+			element.dataset.checkDragReady = "true";
+			element.draggable = true;
+			element.addEventListener("dragstart", (event) => {
+				const { dragKind, dragKey } = element.dataset;
+				const data = dragKind === "ability"
+					? this.actor.items.get(dragKey)?.toDragData()
+					: { type: CHECK_DRAG_TYPE, kind: dragKind, uuid: this.actor.uuid, key: dragKey };
+				if (!data) return;
+				event.stopPropagation();
+				event.dataTransfer.setData("text/plain", JSON.stringify(data));
+			});
 		}
 	}
 
@@ -175,7 +200,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		context.tabs = this._prepareTabs("primary");
 
 		// Game flavour (1 Domesday / 2 Gothic / 3 Rome): Gothic relabels Favour → Renown
-		const flavour = game.settings.get(SYSTEM_ID, "characterSheet");
+		const flavour = edition();
 		context.favourLabel = game.i18n.localize(
 			flavour === 2 ? "MAELSTROM.character.renown.label" : "MAELSTROM.character.favour.label"
 		);
@@ -193,6 +218,13 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 
 		this.#prepareWounds(context, system, status);
 		await this.#prepareItems(context, actor);
+
+		context.characteristicRows = ["characteristic1", "characteristic2", "characteristic3"].map((slot) => ({
+			slot,
+			name: `system.characteristics.${slot}`,
+			value: system.characteristics[slot],
+			canRoll: this.isEditable && !!system.characteristics[slot]?.trim()
+		}));
 
 		context.careers = ["c1", "c2", "c3", "c4", "c5", "c6"].map((key) => ({
 			baseName: `system.events.careers.${key}`,
@@ -265,6 +297,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 			rank: item.system.rank,
 			benefit: item.system.benefit,
 			hasNotes: !!item.system.notes?.trim(),
+			canRoll: this.isEditable && item.system.check.mode !== "none",
 			tooltip: this.#itemTooltip(item, [
 				["MAELSTROM.abilities.column.rank.title", item.system.rank],
 				["MAELSTROM.abilities.column.benefit.title", item.system.benefit]
@@ -321,7 +354,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	/** @this {MaelstromCharacterSheet} */
 	static onRollAttribute(event, target) {
 		if (!this.isEditable) return;
-		return this.actor.rollAttribute(target.dataset.attribute);
+		return this.actor.rollAttribute(target.dataset.attribute, { quick: event.shiftKey });
 	}
 
 	/** @this {MaelstromCharacterSheet} */
@@ -330,8 +363,31 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		const modifier = Number(target.dataset.modifier);
 		return this.actor.rollAttribute(target.dataset.attribute, {
 			modifiers: Number.isFinite(modifier) ? [modifier] : [],
-			itemName: target.dataset.name
+			itemName: target.dataset.name,
+			quick: event.shiftKey
 		});
+	}
+
+	/** @this {MaelstromCharacterSheet} */
+	static onRollAbility(event, target) {
+		if (!this.isEditable) return;
+		return this.actor.rollAbility(target.closest("[data-item-id]")?.dataset.itemId, { quick: event.shiftKey });
+	}
+
+	/** @this {MaelstromCharacterSheet} */
+	static onRollCharacteristic(event, target) {
+		if (!this.isEditable) return;
+		return this.actor.rollCharacteristic(target.dataset.slot, { quick: event.shiftKey });
+	}
+
+	/** @this {MaelstromCharacterSheet} */
+	static onCombatDesk() {
+		const open = game.maelstrom?.openCombat;
+		if (typeof open !== "function") {
+			ui.notifications.warn(game.i18n.localize("MAELSTROM.check.combatDesk.unavailable"));
+			return;
+		}
+		return open.call(game.maelstrom, this.actor);
 	}
 
 	/** @this {MaelstromCharacterSheet} */
@@ -353,8 +409,16 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	}
 
 	/** @this {MaelstromCharacterSheet} */
-	static onBleedingDamage() {
+	static async onBleedingDamage() {
 		if (!this.isEditable) return;
+		if (autoRoundsEnabled()) {
+			const proceed = await foundry.applications.api.DialogV2.confirm({
+				window: { title: game.i18n.localize("MAELSTROM.check.bleed.warning.title") },
+				content: `<p>${escapeHTML(game.i18n.localize("MAELSTROM.check.bleed.warning.content"))}</p>`,
+				rejectClose: false
+			});
+			if (!proceed) return;
+		}
 		return this.#runWoundAction(() => this.actor.sufferBleedingDamage());
 	}
 

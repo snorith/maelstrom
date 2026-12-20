@@ -18,7 +18,11 @@
 			</label>
 		</div>
 
-		<div class="resource"></div>
+		<label>{{localize 'MAELSTROM.combat.damageType'}}
+			<select name="system.kind">
+				{{selectOptions damageTypes selected=system.kind}}
+			</select>
+		</label>
 
 		<div class="resource">
 			<label data-tooltip="{{localize 'MAELSTROM.item.weapon.range.title'}}">{{localize "MAELSTROM.item.weapon.range.label"}}

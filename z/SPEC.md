@@ -68,7 +68,7 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
       "Rolling {attribute} with {item}"), then "Modified attribute: {a + b + c = T}"
       breakdown (single value shown without `=` when only one term), then outcome
       line (large, bold, centered). All interpolated values HTML-escaped. Speaker =
-      the actor. Public roll
+      the actor. Use selected visibility, defaulting to the current chat mode
 - [ ] Triggered from: attribute dice icon (no item, no extra modifier); weapon AS
       dice (attribute = weapon's attack attribute, modifier = weapon `as`, item =
       weapon name); weapon DS dice (defence attribute, `ds`, name)
@@ -91,7 +91,7 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 
 ### 1.6 Wound buttons
 
-- [ ] **Heal all** (stethoscope): every wound slot with finite value > 0 decrements
+- [ ] **Heal all** (stethoscope): every non-excluded wound slot with finite value > 0 decrements
       by 1; non-finite → 0. Enabled only when total wounds > 0
 - [ ] **Bleeding damage** (plus icon on the bloodloss slot): adds `wounds.bloodloss`
       to slot 10 (creates it as the value if slot non-finite). Enabled only when
@@ -200,7 +200,7 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 ## 4. Settings & flavour
 
 - [ ] World setting `characterSheet`: 1 = Domesday, 2 = Gothic, 3 = Rome (dropdown,
-      default 1). Only observable effect: Favour/Renown label (§3). Keep as select
+      default 1). Controls combat, recovery and Favour/Renown (§3). Keep as select
       for future flavour divergence
 - [ ] World setting `trademarkNotice`: config-page-only legal text (type-less
       pseudo-setting rendering the Arion Games notice as its hint). Preserve the
@@ -208,7 +208,7 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 
 ## 5. Modifiers dialog
 
-- [ ] Prompt: single number input (default 0, autofocused, select-on-focus), label +
+- [ ] Prompt: visibility, named preview, preset and situational number input (default 0, autofocused, select-on-focus), label +
       tooltip; Cancel / Continue buttons; Continue = default; close = cancel
 - [ ] NEW: DialogV2.wait, no inline `<script>`, autofocus via attribute/render hook
 
@@ -244,3 +244,10 @@ Accept any mix of:
 - `equipment` item type (D5), `attributes.*.test`, `roll.modifier`, `order`/`lastOrder`
 - jQuery (AppV2 actions + vanilla DOM)
 - The in-memory-only wound mutation behavior (§1.6 — now persists)
+
+
+## Combat and checks
+
+The [combat plan](combat-plan.md) defines the matrix and referee choices. The [wound contract](wound-review.md) governs encounter operations, including replay and healing. Equipment kind is optional. Ability checks default to none and preserve rank text. Shift-click bypasses the modifier dialog when a target is known. Dragged checks use actor UUIDs and owner checks.
+
+The compact character view reuses the existing actor. Stun counts remaining round boundaries. A newly inflicted one-round stun counts the partial current round plus the next. Stored injury modifiers affect roll targets only. GM conditions can force unconsciousness or death. The active GM can opt into automatic completed-round processing. Manual healing and bleeding remain explicit interventions.

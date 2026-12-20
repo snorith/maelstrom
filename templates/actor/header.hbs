@@ -2,9 +2,15 @@
 	<img class="profile-img" src="{{actor.img}}" data-action="editImage" data-edit="img"
 		title="{{actor.name}}" alt="{{actor.name}}" height="100" width="100"/>
 	<div class="header-fields">
-		<h1 class="char-name">
-			<input name="name" type="text" value="{{actor.name}}" placeholder="{{localize 'Name'}}"/>
-		</h1>
+		<div class="header-title-row">
+			<h1 class="char-name">
+				<input name="name" type="text" value="{{actor.name}}" placeholder="{{localize 'Name'}}"/>
+			</h1>
+			{{!-- Compact combat/NPC desk (handler supplied by the actor sheet) --}}
+			<button type="button" class="combat-desk-button" data-action="combatDesk"
+				data-tooltip="{{localize 'MAELSTROM.combat.combatDeskStatusWoundsWeaponsAndCombat'}}"
+				aria-label="{{localize 'MAELSTROM.combat.openCombatDesk'}}"><i class="fas fa-khanda" aria-hidden="true"></i></button>
+		</div>
 		<div class="grid grid-2col">
 			<div class="info-grid-form">
 				<label class="resource-label" for="system.age">{{localize "MAELSTROM.character.age.label"}}</label>
