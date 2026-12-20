@@ -92,28 +92,47 @@ function defaultMode() {
 
 // Two clients can open the prompt concurrently. Only the first matching
 // reply in chat order is eligible, even when both posted before broadcast.
-function firstDefence(message,target) {
+function selectedDefence(message,target) {
+	let selected;
 	for (const reply of game.messages.values()) {
 		const def = card(reply);
 		if (def?.stage !== "defence" || def.parent !== message.id || def.actor !== target.uuid
 			|| def.edition !== edition() || !owner(target,reply.author) || !reply.isContentVisible
 			|| message.blind !== reply.blind || JSON.stringify(message.whisper) !== JSON.stringify(reply.whisper)) continue;
-		return reply;
+		// Only a GM can supersede the selected roll. A second replacement
+		// racing the first refers to the old ID and cannot win.
+		if (def.replaces === undefined) selected ??= reply;
+		else if (selected && reply.author.isGM && def.replaces === selected.id) selected = reply;
 	}
+	return selected;
 }
 
-async function defend(message) {
+function requireSelection(message, target, expected) {
+	if (selectedDefence(message, target)?.id !== expected?.id) throw new Error(combatText("MAELSTROM.combat.alreadyDefended"));
+}
+
+async function defend(message, stale) {
 	const {target,f} = binding(message);
 	if (!target.isOwner || f.free) return;
-	if (firstDefence(message,target)) throw new Error(combatText("MAELSTROM.combat.alreadyDefended"));
-	const data = await ask("Defend " + target.name,select("weapon",combatText("MAELSTROM.combat.weaponOrShield"),{"":"No weapon",...choices(target)},"")
+	requireSelection(message,target,stale);
+	if (stale && !game.user.isGM) return;
+	const data = await ask((stale ? combatText("MAELSTROM.combat.replaceDefence") : "Defend") + " " + target.name,select("weapon",combatText("MAELSTROM.combat.weaponOrShield"),{"":"No weapon",...choices(target)},"")
 		+ number("situation",combatText("MAELSTROM.combat.defenceModifierIncludingAnySplit"),0,-1000,1000),combatText("MAELSTROM.combat.rollDefence"));
 	if (!data) return;
 	const item = target.items.get(data.weapon);
 	const attr = item?.system.attributes.defence ?? "defence";
 	const reply = {stage:"defence",parent:message.id,weapon:item?.id ?? "",actor:target.uuid};
 	binding(message);
-	if (firstDefence(message,target)) throw new Error(combatText("MAELSTROM.combat.alreadyDefended"));
+	requireSelection(message,target,stale);
+	if (stale) {
+		if (!game.user.isGM || headFor(target).history.events.has("attack:"+message.id)) return;
+		verifyCheck(message,binding(message).source,false);
+		let stillStale = false;
+		try { verifyCheck(stale,target,true); }
+		catch { stillStale = true; }
+		if (!stillStale) throw new Error(combatText("MAELSTROM.combat.alreadyDefended"));
+		reply.replaces = stale.id;
+	}
 	await check(target,attr,item?.system.ds,+data.situation,"Defence against " + esc(message.speaker.alias ?? "attack"),
 		reply,modeFor(message),target.system.isUnconscious || target.system.isDead,message);
 }
@@ -155,16 +174,33 @@ async function resolve(message, reply) {
 			receipt?.request.operation.counter !== message.id || parentHead.history.events.has("undo:" + receipt.revision)) throw new Error(combatText("MAELSTROM.combat.counterNotConfirmed"));
 	}
 	const def = card(reply);
-	if (!f.free && firstDefence(message,target)?.id !== reply?.id) throw new Error(combatText("MAELSTROM.combat.alreadyDefended"));
+	const ensureCurrent = () => {
+		if (binding(message).target.uuid !== target.uuid) throw new Error(combatText("MAELSTROM.combat.targetChanged"));
+		verifyCheck(message,source,false);
+		if (!f.free) {
+			requireSelection(message,target,reply);
+			verifyCheck(reply,target,true);
+		}
+	};
+	if (!f.free) requireSelection(message,target,reply);
 	if (!f.free && (!reply?.isContentVisible || def?.stage !== "defence" || def.parent !== message.id || !owner(target,reply.author)
 		|| def.edition !== edition())) throw new Error(combatText("MAELSTROM.combat.invalidDefence"));
 	if (reply && (message.blind !== reply.blind || JSON.stringify(message.whisper) !== JSON.stringify(reply.whisper)))
 		throw new Error(combatText("MAELSTROM.combat.rollVisibilityChangedRequestAFreshDefence"));
 	const mode = modeFor(message);
-	const rolls = verifyCheck(message,source,false) + (f.free ? combatText("MAELSTROM.combat.freeAttack") : verifyCheck(reply,target,true));
-	const result = opposed(f.outcome,f.free ? "fail" : def.outcome);
 	const head = headFor(target);
 	if (head.history.events.has("attack:"+message.id)) throw new Error(combatText("MAELSTROM.combat.thisAttackIsAlreadyRecorded"));
+	let rolls = verifyCheck(message,source,false);
+	if (f.free) rolls += combatText("MAELSTROM.combat.freeAttack");
+	else {
+		try { rolls += verifyCheck(reply,target,true); }
+		catch (error) {
+			if (await ask(combatText("MAELSTROM.combat.replaceDefence"), esc(error.message),
+				combatText("MAELSTROM.combat.rollDefence"))) return defend(message,reply);
+			return;
+		}
+	}
+	const result = opposed(f.outcome,f.free ? "fail" : def.outcome);
 	const summary = rolls + `${esc(source.name)} · ${esc(weapon.name)} (${esc(f.kind)}, ${f.missile ? "missile" : "hand / thrown"}) → ${esc(target.name)}<p>${f.outcome} vs ${f.free?"fail":def.outcome} → <b>${result}</b></p>`;
 	if (!await ask(combatText("MAELSTROM.combat.refereeReview"),summary + combatText("MAELSTROM.combat.checkActorsModifiersAndRollsBeforeProceeding"), combatText("MAELSTROM.combat.resolve"))) return;
 	let note = "";
@@ -192,6 +228,7 @@ async function resolve(message, reply) {
 			extra = {counter:counter.id};
 			binding(message);
 		}
+		ensureCurrent();
 		await commit(target,head,head.state,"Attack: "+result+" "+note,"attack:"+message.id,extra);
 		return;
 	}
@@ -202,7 +239,7 @@ async function resolve(message, reply) {
 	binding(message);
 	const rolled = await dice(source,data.formula,weapon.name+" · "+result,mode,message);
 	const outcome = damageResult(result,rolled,+data.armour,f.kind,edition());
-	await applyHit(target,head,message,outcome,note);
+	await applyHit(target,head,message,outcome,note,undefined,ensureCurrent);
 }
 
 export async function correct(actor,head,last) {
@@ -211,7 +248,7 @@ export async function correct(actor,head,last) {
 	return applyHit(actor,head,message,{damage:0,bleed:0,stun:0},"",last.revision);
 }
 
-async function applyHit(target,head,message,outcome,note,undo) {
+async function applyHit(target,head,message,outcome,note,undo,ensureCurrent) {
 	const data = await ask(undo ? combatText("MAELSTROM.combat.correctAttack") : "Apply to "+esc(target.name),
 		number("damage",combatText("MAELSTROM.combat.newWoundAfterArmour"),outcome.damage)
 		+ number("bleed",combatText("MAELSTROM.combat.additionalBloodLossPerRound"),outcome.bleed)
@@ -231,6 +268,7 @@ async function applyHit(target,head,message,outcome,note,undo) {
 	if (data.dead) e.dead = true;
 	addCondition(e,data);
 	const key = undo ? "correction:"+message.id+":"+undo : "attack:"+message.id;
+	ensureCurrent?.();
 	await commit(target,head,next,"Attack · "+data.damage+" damage",key);
 }
 
@@ -244,9 +282,9 @@ export function renderExchange(message,html) {
 	try {
 		const {target} = binding(original);
 		if (!target.isOwner) return;
-		const first = firstDefence(original,target);
+		const first = selectedDefence(original,target);
 		if (!resolving && first) return;
-		if (f.stage === "defence" && first && first.id !== message.id) return;
+		if (f.stage === "defence" && first?.id !== message.id) return;
 	} catch { return; }
 	const button = document.createElement("button");
 	button.type = "button";

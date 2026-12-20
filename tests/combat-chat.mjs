@@ -75,7 +75,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	assert.equal(button(first),undefined);
 	await defend.click();
 	assert.match(warnings.pop(),/first defence/);
-	const second=messages.get("m1");
+	let second=messages.get("m1");
 	assert.match(second.flavor,/Result · hit/);
 	assert.equal(button(second),undefined);
 	game.user=gm;
@@ -89,6 +89,26 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	await button(second).click();
 	assert.match(warnings.pop(),/Roll or target changed/);
 	first.flags.maelstrom.exchange.outcome="success";
+	target.system.attributes.defence.current=40;
+	dialogs.push(false);
+	await button(second).click();
+	assert.equal(messages.size,3);
+	const stale = second;
+	dialogs.push({}, {weapon:"",situation:"0"});
+	dice.unshift(80);
+	await button(stale).click();
+	second=Array.from(messages.values()).at(-1);
+	assert.equal(second.flags.maelstrom.exchange.replaces,stale.id);
+	assert.equal(second.flags.maelstrom.exchange.threshold,40);
+	assert.equal(button(stale),undefined);
+	const rival={...second,id:"rival"};
+	messages.set(rival.id,rival);
+	assert.equal(button(rival),undefined);
+	const impostor={...second,id:"impostor",author:foe,flags:{maelstrom:{exchange:{
+		...second.flags.maelstrom.exchange,replaces:second.id
+	}}}};
+	messages.set(impostor.id,impostor);
+	assert.equal(button(impostor),undefined);
 	dialogs.push({}, {formula:"3d6",armour:"2"},{damage:"10",bleed:"1",stun:"0"});
 	await button(second).click();
 	assert.deepEqual(warnings,[]);

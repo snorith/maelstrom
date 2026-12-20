@@ -44,7 +44,7 @@ Back up the world, close every client and restart Foundry before upgrading. Keep
 
 1. Choose the edition in system settings. Set the weapon damage type or choose it when attacking. The **Combat Desk** button beside the character name opens a compact view for PCs and NPCs.
 2. Target one token, then click the crosshairs beside a weapon. Enter tactical adjustments including split defence, shield use and edition-specific options. Public rolls let the target owner defend from chat. A GM can defend for a private exchange. Self rolls are practice.
-3. The defender chooses a weapon or shield. The GM uses **Resolve attack** on the reply, checks both rolls, rolls any special result and reviews the damage formula and armour. Refer to the indicated PDF page for the exact injury or fumble. Record additional effects in the confirmation or under **Injury**. Check the net wound, bleeding rate and stun duration before committing.
+3. The defender chooses a weapon or shield. The GM uses **Resolve attack** on the reply, checks both rolls, rolls any special result and reviews the damage formula and armour. If an earlier hit changed the defence, choose **Replace stale defence**, roll for the defender and resolve the new reply. A changed attack still requires a new attack roll. Refer to the indicated PDF page for the exact injury or fumble. Record additional effects in the confirmation or under **Injury**. Check the net wound, bleeding rate and stun duration before committing.
 4. Enable **Automatic combat rounds** to process bleeding, bandaging, stun and other timed conditions. This is off by default. The active GM applies one tick at the end of each round. On jumps or failed writes, check **History** before using **Round** to process a missed round. The ordinary bleeding button always adds an extra tick.
 5. **Bandage** stops one bleed after one trained round or two untrained rounds. Apply the Rome untrained save manually. Blood loss accrues before the bandage finishes. **Downtime** previews whole healing periods. Carry leftover days forward manually. **Injury** can exclude a wound from both manual healing and downtime, add a roll modifier or remove a treated condition. Zero duration lasts until treated.
 6. **Undo** compensates the latest successful local change. To replace damage, use **Correction** immediately after undo, while the original chat message and weapon still exist. An ordinary second click cannot apply the same hit. When all ten slots are occupied, record the extra injury and reconcile the total manually.
@@ -52,6 +52,8 @@ Back up the world, close every client and restart Foundry before upgrading. Keep
 The GM adjudicates special table text, equipment, movement, tactical options, bonus attacks outside the offered counterattack, next-attack bonuses, surgery, herbs and long-term consequences. Combat messages are prompts for GM review. Confirm the circumstances before accepting them.
 
 ## Checks and shortcuts
+
+Blind rolls use digital dice even when manual dice entry is enabled.
 
 Configure abilities for an attribute check (fixed bonus and optional per-rank adjustment) or a custom dice formula. Existing abilities remain unconfigured. Choose an attribute when rolling a free-text characteristic. Drag a roll control to the hotbar to create a shortcut. Shift-click for a quick check with the current visibility. A characteristic needs an initial attribute selection. The world difficulty presets replace the situational modifier and can be customized. Standalone damage and initiative use the current chat visibility.
 

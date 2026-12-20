@@ -1,5 +1,6 @@
 {
   "MAELSTROM.combat.counterNotConfirmed": "This counterattack has no confirmed parent result. Check the original defence card.",
+  "MAELSTROM.combat.replaceDefence": "Replace stale defence",
   "MAELSTROM.combat.alreadyDefended": "Use the first defence roll for this attack.",
   "MAELSTROM.combat.noHealing": "There are no eligible wounds to heal.",
   "MAELSTROM.wounds.journal.blocked": "Automatic retry is paused. Correct the problem, then check / retry this same request. Do not repeat it as a new change.",

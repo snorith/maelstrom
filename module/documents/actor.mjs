@@ -10,6 +10,11 @@ import { INITIATIVE_FORMULA, SYSTEM_ID } from "../constants.mjs";
 
 const { escapeHTML } = foundry.utils;
 
+// Foundry only enforces blind fulfilment in toMessage for unevaluated rolls.
+function evaluateRoll(roll, mode) {
+	return roll.evaluate({ allowInteractive: mode !== "blind" && mode !== "blindroll" });
+}
+
 function mergeIndexedWounds(data, current) {
 	if (!Array.isArray(current)) return data;
 	// Detect every nested/dotted spelling without cloning unrelated updates.
@@ -226,7 +231,7 @@ export class MaelstromActor extends Actor {
 
 		const { base, modifiers } = this.#describeTarget(attribute, extra);
 		const stacked = stackNamedTerms(base, situation ? [...modifiers, situation] : modifiers);
-		const roll = await new Roll("1d100").evaluate();
+		const roll = await evaluateRoll(new Roll("1d100"), mode);
 		const outcome = rollOutcome(roll.total, stacked.total);
 		const outcomeText = game.i18n.localize("MAELSTROM.roll.outcome." + outcome);
 		const floor = stacked.raw < 0
@@ -263,7 +268,7 @@ export class MaelstromActor extends Actor {
 			mode = dialog.rollMode;
 		}
 		try {
-			const roll = await new Roll(formula, this.getRollData()).evaluate();
+			const roll = await evaluateRoll(new Roll(formula, this.getRollData()), mode);
 			if (!Number.isFinite(roll.total)) throw new Error("Non-numeric result");
 			await roll.toMessage(
 				{
@@ -286,17 +291,18 @@ export class MaelstromActor extends Actor {
 		name = name?.trim() ?? "";
 		damage = damage?.trim() ?? "";
 
+		const mode = defaultRollMode();
 		const title = game.i18n.format("MAELSTROM.roll.item.with.damage", { item: name });
 		const flavor = `<h3>${escapeHTML(title)}</h3>`;
 
 		try {
-			const roll = await new Roll(damage).evaluate();
+			const roll = await evaluateRoll(new Roll(damage), mode);
 			await roll.toMessage(
 				{
 					speaker: ChatMessage.getSpeaker({ actor: this }),
 					flavor
 				},
-				messageModeOption(defaultRollMode())
+				messageModeOption(mode)
 			);
 		} catch (err) {
 			const errorMsg = game.i18n.format("MAELSTROM.roll.item.damage.invalid", { formula: damage });
@@ -304,20 +310,21 @@ export class MaelstromActor extends Actor {
 				author: game.user?.id,
 				speaker: ChatMessage.getSpeaker({ actor: this }),
 				content: `${flavor}<span class="maelstrom-roll-error">${escapeHTML(errorMsg)}</span>`
-			}, messageModeOption(defaultRollMode()));
+			}, messageModeOption(mode));
 		}
 	}
 
 	/** Standalone initiative roll from the sheet (SPEC §1.5). */
 	async rollActorInitiative() {
+		const mode = defaultRollMode();
 		try {
-			const roll = await new Roll(INITIATIVE_FORMULA, this.getRollData()).evaluate();
+			const roll = await evaluateRoll(new Roll(INITIATIVE_FORMULA, this.getRollData()), mode);
 			await roll.toMessage(
 				{
 					speaker: ChatMessage.getSpeaker({ actor: this }),
 					flavor: escapeHTML(game.i18n.localize("MAELSTROM.initiative.roll.message.flavour"))
 				},
-				messageModeOption(defaultRollMode())
+				messageModeOption(mode)
 			);
 		} catch (err) {
 			console.error("Maelstrom | Initiative roll failed", err);

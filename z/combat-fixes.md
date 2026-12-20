@@ -1,0 +1,18 @@
+Status: done · rev 2 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High (wounds) · verification: 79 passed on Node 24 with Foundry 14.365
+
+# PR 5 playability fixes
+
+1. Bound the active GM's per-actor commit attempt (including database reads and creation) in wound-service. Race running work against disconnect and a deadline shorter than the caller's 15 seconds. Release the queue on failure, clear timers and listeners, invalidate queued work from earlier connections, and guard late writes with a cancelled flag in canWrite. Allow already dispatched creates to finish under existing deterministic IDs and retry the same request via authoritative reread. Test a lost acknowledgement, reconnect, queued and subsequent work, timeout and late completion.
+2. In wound-journal replay, track the previous differing total alongside each head. Save the pre-change direction on accepted operations, restore it on undo, ignore rejections and preserve direction across equal totals. Preserve a fork's direction at its first local baseline via optional finite metadata on revision one, outside state so legacy snapshots and operations still replay. Use the inherited direction before the fork unless a numeric wound override replaces it. Old local forks without recorded direction retain unknown baseline direction. Test both directions at END, undo, rejected/no-op revisions, inheritance, fork and base divergence.
+3. Preserve first-eligible defence selection. When resolving a valid open attack, if only the chosen defence fails verification, offer the GM a fresh defence roll using the existing defence dialog and recipients. Mark the new GM reply as replacing that exact prior reply. Follow only the first eligible GM replacement for each selected reply in chat order, ignore orphan and duplicate replacements. Recheck selection after dialogs and before committing, retain attack event idempotency. Test changed defence target number, cancel, replacement, duplicates, successful resolve. A stale attack still needs a new attack.
+4. Resolve mode once before evaluation on four standalone Actor paths (attribute including ability/characteristic, formula, weapon damage and initiative). Disable interactive fulfilment for both blind and blindroll, preserve public interaction and reuse mode for posting and damage errors. Test both core mode conventions.
+
+Check Node 24 syntax and full Foundry-backed suite, docs, diff and PR head. Live multiplayer remains manual QA.
+
+## Review ledger
+
+Plan rev 1. Droid Sonnet 5.5 and GLM 5.3 cleared the four changes. Sonnet requested explicit wound override coverage and noted caller time includes queue delay. GLM recommended transit margin. Use 10 seconds per running attempt and preserve request IDs on retry. Devin SWE-2 High cleared the two wound changes on a read-only retry after the first run was blocked. No rejected findings. Baseline passes 74 tests.
+
+Implementation rev 2. Droid Sonnet 5.5 and GLM 5.3 found no blockers in the four changes. Devin SWE-2 High independently cleared both wound changes. Sonnet queried changed-target coverage. The intended case is a defence target number changing from 50 to 40, asserted in combat-chat. Token reassignment is a separate existing binding check. No logic changes requested.
+
+The six affected cases on the previous commit yielded four failures and two timeouts. The updated suite passed 79/79 including the installed forwarding fixture. Syntax checks covered 24 module and 14 test/helper files. The static audit found 15 template actions including core editImage and no missing literal translation keys. Manual multiplayer and a live v13 client remain unverified.

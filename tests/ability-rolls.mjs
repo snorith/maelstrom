@@ -26,13 +26,14 @@ let settings;
 class FakeRoll {
 	constructor(formula) { this.formula = formula; }
 	static validate() { return true; }
-	async evaluate() {
+	async evaluate(options) {
+		this.evaluation = options;
 		if (this.formula.includes("BAD")) throw new Error("bad formula");
 		this.total = rollQueue.shift() ?? 50;
 		rolled.push(this.formula);
 		return this;
 	}
-	async toMessage(data, options) { messages.push({ data, options }); }
+	async toMessage(data, options) { messages.push({ data, options, evaluation:this.evaluation }); }
 }
 globalThis.foundry = {
 	data: { fields }, abstract: { TypeDataModel, DataModel }, utils,
@@ -383,4 +384,27 @@ test("rollCheck requires ownership", async () => {
 	actor.isOwner = true;
 	await actor.rollCheck("attack", { quick: true });
 	assert.equal(messages.length, 1);
+});
+
+test("standalone blind rolls disable interactive fulfilment before posting on both cores", async () => {
+	const actor = makeActor();
+	addAbility(actor,"formula",{check:{mode:"formula",formula:"1d6"}});
+	for (const generation of [13,14]) {
+		game.release.generation = generation;
+		const key = generation === 14 ? "messageMode" : "rollMode";
+		for (const mode of ["blind","public"]) {
+			const value = generation === 14 ? mode : mode+"roll";
+			settings["core."+key] = value;
+			messages.length = 0;
+			await actor.rollAttribute("attack",{quick:true});
+			await actor.rollAbility("formula",{quick:true});
+			await actor.rollItemDamage("Sword","1d6");
+			await actor.rollActorInitiative();
+			assert.equal(messages.length,4);
+			for (const message of messages) {
+				assert.deepEqual(message.options,{[key]:value});
+				assert.equal(message.evaluation.allowInteractive,mode !== "blind");
+			}
+		}
+	}
 });
