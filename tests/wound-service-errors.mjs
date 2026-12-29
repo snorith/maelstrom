@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { EventEmitter } from "node:events";
 
@@ -90,6 +91,22 @@ test("permission denial is blocked and retry retains the original operation", as
 	a.testUserPermission = () => true;
 	await service.retryWoundOperation(a);
 	assert.equal(a.records.length, 1);
+});
+
+test("a request the browser cannot store is dropped and reported as not sent", async () => {
+	const a = actor();
+	const labels = JSON.parse(readFileSync(new URL("../lang/en.json", import.meta.url)));
+	game.i18n.has = (key) => key in labels;
+	failSave = true;
+	try {
+		await assert.rejects(service.submitWoundOperation(a, { type: "healAll" }), (error) => {
+			assert.equal(error.code, "storageFailed");
+			assert.equal(service.woundErrorText(error), "MAELSTROM.wounds.coordinator.storageFailed");
+			return true;
+		});
+	} finally { failSave = false; delete game.i18n.has; }
+	assert.equal(service.woundStatus(a), "ready");
+	assert.equal(a.records.length, 0);
 });
 
 test("storage cleanup failure cannot turn a committed result into failure or skip hooks", async () => {

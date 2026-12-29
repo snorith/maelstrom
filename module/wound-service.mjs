@@ -212,7 +212,11 @@ export async function submitWoundOperation(actor, operation) {
 	if (unresolved.has(actor.uuid)) throw codeError("pending");
 	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation };
 	unresolved.set(actor.uuid, request);
-	try { save(); } catch (error) { unresolved.delete(actor.uuid); throw error; }
+	try { save(); } catch {
+		// Never sent, so it must not read as a pending write that will retry.
+		unresolved.delete(actor.uuid);
+		throw codeError("storageFailed");
+	}
 	changed(actor);
 	return send(actor, request);
 }

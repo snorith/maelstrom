@@ -1,4 +1,4 @@
-Status: reviewed implementation · rev 7 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High, Codex Terra, Claude Opus 5.6 · verification: 83 tests passed on Foundry 14.365 and 13.351, live QA pending
+Status: reviewed implementation · rev 8 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High, Codex Terra, Claude Opus 5.6 · verification: 84 tests passed on Foundry 14.365 and 13.351, live QA pending
 
 # Combat and recovery
 
@@ -81,3 +81,14 @@ Droid Sonnet 5.5, Droid GLM 5.3 and Devin SWE-2 High all returned clean on the s
 ### Pre-merge review, rev 7
 
 Claude Opus 5.6 reviewed the branch and ran the suite against installed Foundry 14.365 and 13.351, so the earlier notes about a missing v13 installation no longer apply to automated tests. Fixed: raw coordinator codes and duplicate conflict notices in chat, desk and round tracking; the injury note limit, which core strips from dialog content; desk controls staying disabled after a GM reconnects; Shift-click on hotbar shortcuts, since core passes no click event to macros; and public error cards for private invalid damage rolls on v13. The one v13 test failure was a missing HTMLElement in the desk fixture. Hotbar shortcuts created by earlier builds keep the old command. Delete those macros and drag the control again. Live multiplayer QA remains open on both versions.
+
+### External review of a55efd6, rev 8
+
+Scope: commit a55efd6 first, then the module and template diff from 35a23bf. Codex (`ask`, default model) and Droid GLM 5.3 (model verified by the wrapper) both returned ok. Both checked the five fixes against the installed 14.365 and 13.351 source and found them sound, with no P1 or P2 defects. Codex had no findings.
+
+- Droid P3-1, folded. If the browser could not store a wound request, it was dropped but reported as a write that would retry. The service now raises `storageFailed` with its own message. The mapping predated a55efd6.
+- Droid P3-2, rejected. Open sheets and desks re-render when any user connects or disconnects. The event is rare, the render is cheap and the sheet already did this.
+- Droid P3-3, no change. The target's player cannot see a GM-only or blind attack, so the GM defends. This is the documented behavior in README.md.
+- Both noted that the tests stub core's visibility and dialog rendering. Those links were checked by reading core source, so live QA still has to cover them.
+
+A search of every card creation, maxlength attribute, macro event use, status hook and raw error message in module/ found no further instances of the five defects.

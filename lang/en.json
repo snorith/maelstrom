@@ -20,6 +20,7 @@
   "MAELSTROM.wounds.coordinator.retry": "Check / retry",
   "MAELSTROM.wounds.coordinator.resolve": "Resolve pending change…",
   "MAELSTROM.wounds.coordinator.conflict": "This wound value changed while you were editing. The latest value is shown; review it before trying again.",
+  "MAELSTROM.wounds.coordinator.storageFailed": "The wound change was not sent because this browser could not store it. Free up browser storage or reload, then try again.",
   "MAELSTROM.wounds.coordinator.permissionDenied": "You no longer have permission to change this actor's wounds.",
   "MAELSTROM.wounds.coordinator.invalidOperation": "Enter a finite number or leave the wound field blank.",
   "MAELSTROM.wounds.coordinator.invalidState": "The wound values are invalid. Ask the GM to inspect this actor.",
