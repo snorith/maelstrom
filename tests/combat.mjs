@@ -1,3 +1,4 @@
+import { WoundOperationError } from "../module/wound-operations.mjs";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { combatOutcome, opposed, damageResult, conditionModifier, advanceRound, healingInterval, specialTable } from "../module/combat-rules.mjs";
@@ -111,6 +112,19 @@ test("round effects, bandaging order, duplicate linked combatants, repeat and re
 	await trackRounds(combat,{round:0});
 	assert.equal(items.length,3);
 	assert.deepEqual(items[2].flags.maelstrom.woundJournal.state,next);
+	const notices=[];
+	globalThis.ui={notifications:{warn:text=>notices.push(text)}};
+	globalThis.foundry={utils:{escapeHTML:String}};
+	game.i18n={has:()=>true,localize:key=>key};
+	actor.name="Hero";
+	push(op("edit:bleed",{...baseline,bloodloss:1}));
+	for (const error of [new WoundOperationError("retryableWrite"),Object.assign(new WoundOperationError("conflict"),{notified:true})]) {
+		actor.applyWoundOperation=async()=>{throw error;};
+		combat.previous.round=2;
+		await trackRounds(combat,{round:3});
+	}
+	assert.match(notices[0],/^Hero round 2: MAELSTROM\.wounds\.coordinator\.retryableWrite$/);
+	assert.match(notices[1],/^Hero round 2: check history and retry missed round\. $/);
 });
 
 test("downtime confirms once, skips unchanged wounds and refuses incomplete intervals", async () => {

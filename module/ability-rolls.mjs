@@ -71,6 +71,13 @@ export function messageModeOption(mode) {
 	return usesMessageModes() ? { messageMode: id } : { rollMode: id };
 }
 
+/** Post a message without dice. Foundry 13 only applies rollMode itself to messages with rolls. */
+export function createModeMessage(data, mode) {
+	const option = messageModeOption(mode);
+	if (option.rollMode) ChatMessage.applyRollMode(data, option.rollMode);
+	return ChatMessage.create(data, option);
+}
+
 /** Disable interactive dice before Foundry sees an already evaluated blind roll. */
 export function evaluateRoll(roll, mode) {
 	return roll.evaluate({ allowInteractive: normalizeRollMode(mode) !== normalizeRollMode("blind") });
@@ -108,10 +115,11 @@ export function buildHotbarCommand({ kind, uuid, key }) {
 	if (!UUID_PATTERN.test(String(uuid ?? "")) || !ID_PATTERN.test(String(key ?? ""))) return null;
 	const call = { ability: "rollAbility", attribute: "rollCheck", characteristic: "rollCharacteristic" }[kind];
 	if (!call) return null;
+	// The hotbar runs macros without passing its click event, so read the key state.
 	return [
 		"const rollTarget = await fromUuid(" + JSON.stringify(uuid) + ");",
 		'if (rollTarget?.documentName !== "Actor") return ui.notifications.warn(' + JSON.stringify("Actor not found.") + ");",
-		"return rollTarget." + call + "(" + JSON.stringify(key) + ", { quick: !!scope?.event?.shiftKey });"
+		"return rollTarget." + call + "(" + JSON.stringify(key) + ", { quick: game.keyboard.isModifierActive(\"Shift\") });"
 	].join("\n");
 }
 

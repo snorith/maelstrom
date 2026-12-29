@@ -55,7 +55,7 @@ The GM adjudicates special table text, equipment, movement, tactical options, bo
 
 Blind rolls use digital dice even when manual dice entry is enabled.
 
-Configure abilities for an attribute check (fixed bonus and optional per-rank adjustment) or a custom dice formula. Existing abilities remain unconfigured. Choose an attribute when rolling a free-text characteristic. Drag a roll control to the hotbar to create a shortcut. Shift-click for a quick check with the current visibility. A characteristic needs an initial attribute selection. The world difficulty presets replace the situational modifier and can be customized. Standalone damage and initiative use the current chat visibility.
+Configure abilities for an attribute check (fixed bonus and optional per-rank adjustment) or a custom dice formula. Existing abilities remain unconfigured. Choose an attribute when rolling a free-text characteristic. Drag a roll control to the hotbar to create a shortcut. Shift-click a roll control or its shortcut for a quick check with the current visibility. A characteristic needs an initial attribute selection. The world difficulty presets replace the situational modifier and can be customized. Standalone damage and initiative use the current chat visibility.
 
 ## Installation
 

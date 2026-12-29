@@ -19,12 +19,13 @@ class Shell {
 	}
 	async _prepareContext(){return {};}
 	_renderButtons(){return "";}
-	async render(){this.markup=(await this._renderHTML({},{})).innerHTML;}
+	async _onRender(){}
+	async render(){this.rendered=true;this.markup=(await this._renderHTML({},{})).innerHTML;}
 }
 const start=source.indexOf("_initializeApplicationOptions(options) {");
 assert.notEqual(start,-1);
 const method=source.slice(start,source.indexOf("\n  }",start)+4);
-foundry.applications.api.DialogV2=vm.runInNewContext("(class Dialog extends Shell { static DEFAULT_OPTIONS = {}; "+method+" })",{Shell,foundry});
+foundry.applications.api.DialogV2=vm.runInNewContext("(class Dialog extends Shell { static DEFAULT_OPTIONS = {}; "+method+" })",{Shell,foundry,HTMLElement:class {}});
 globalThis.game={user:{isGM:true},users:{activeGM:{}},socket:{connected:true},
 	i18n:{localize:s=>s,format:s=>s}};
 globalThis.document={createElement:()=>({addEventListener(){}})};
@@ -49,4 +50,23 @@ test("desk opens with valid dialog options, escaped weapon actions and GM contro
 	assert.doesNotMatch(desk.markup,/data-manage-action/);
 	actor.isOwner=false;
 	assert.equal(await openCombat(actor),undefined);
+});
+
+test("desk controls recover when the GM connection returns",async()=>{
+	const hooks={};
+	globalThis.Hooks={on:(name,fn)=>{hooks[name]=fn;return name;},off(){}};
+	const actor={isOwner:true,documentName:"Actor",type:"character",name:"Hero",uuid:"Actor.reconnect",
+		system:{hp:{value:1,max:10,wounds:9},wounds:{wounds:[3,...Array(10).fill(0)]}},items:[]};
+	const healDisabled=desk=>/data-action="healWounds"[^>]*disabled/.test(desk.markup);
+	game.users.activeGM=null;
+	const desk=await openCombat(actor);
+	await desk._onRender({},{});
+	assert.ok(healDisabled(desk));
+	game.users.activeGM={};
+	hooks.maelstromWoundStatus({uuid:"Actor.other"});
+	await new Promise(setImmediate);
+	assert.ok(healDisabled(desk));
+	hooks.maelstromWoundStatus(null);
+	await new Promise(setImmediate);
+	assert.ok(!healDisabled(desk));
 });

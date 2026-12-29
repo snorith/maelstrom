@@ -6,7 +6,7 @@ import { rollOutcome, normalizeTerms, stackNamedTerms, rankBonus } from "../roll
 import { conditionModifier } from "../combat-rules.mjs";
 import {
 	evaluateRoll, renderTermsHTML, defaultRollMode, normalizeRollMode,
-	messageModeOption, rememberCharacteristicAttribute, recallCharacteristicAttribute
+	messageModeOption, createModeMessage, rememberCharacteristicAttribute, recallCharacteristicAttribute
 } from "../ability-rolls.mjs";
 import { getRollModifiers } from "../apps/modifiers-dialog.mjs";
 import { INITIATIVE_FORMULA, PHYSICAL_ATTRIBUTES } from "../constants.mjs";
@@ -301,11 +301,11 @@ export class MaelstromActor extends Actor {
 			);
 		} catch (err) {
 			const errorMsg = game.i18n.format("MAELSTROM.roll.item.damage.invalid", { formula: damage });
-			await ChatMessage.create({
+			await createModeMessage({
 				author: game.user?.id,
 				speaker: ChatMessage.getSpeaker({ actor: this }),
 				content: `${flavor}<span class="maelstrom-roll-error">${escapeHTML(errorMsg)}</span>`
-			}, messageModeOption(mode));
+			}, mode);
 		}
 	}
 

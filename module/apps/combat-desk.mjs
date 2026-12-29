@@ -12,7 +12,7 @@ import { autoRoundsEnabled } from "../settings.mjs";
 import { escapeHTML, formatSigned, zeroBlank } from "../display.mjs";
 import { MANAGE_ACTIONS } from "./recovery.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
-import { woundStatus } from "../wound-service.mjs";
+import { woundStatus, woundErrorText, actionErrorText } from "../wound-service.mjs";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -298,8 +298,9 @@ export class CombatDesk extends DialogV2 {
 		on("deleteItem", (item) => {
 			if (isOwned(item)) rerender();
 		});
+		// No actor means the GM connection changed, which affects every desk.
 		on("maelstromWoundStatus", (actor) => {
-			if (isMine(actor)) rerender();
+			if (!actor || isMine(actor)) rerender();
 		});
 		on("maelstromWoundResult", (actor) => {
 			if (isMine(actor)) rerender();
@@ -325,7 +326,7 @@ export class CombatDesk extends DialogV2 {
 			return await action();
 		} catch (error) {
 			console.error(`Maelstrom | ${errorPrefix}`, error);
-			if (!error?.notified) ui.notifications.error(escapeHTML(error.message || errorPrefix));
+			if (!error?.notified) ui.notifications.error(actionErrorText(error, errorPrefix));
 		}
 	}
 
@@ -334,14 +335,7 @@ export class CombatDesk extends DialogV2 {
 		try {
 			return await action();
 		} catch (error) {
-			const key = error?.code === "unavailable"
-				? "MAELSTROM.wounds.journal.offline"
-				: `MAELSTROM.wounds.coordinator.${error?.code ?? "retryableWrite"}`;
-			if (!error?.notified) {
-				ui.notifications.warn(game.i18n.has(key)
-					? game.i18n.localize(key)
-					: game.i18n.localize("MAELSTROM.wounds.journal.offline"));
-			}
+			if (!error?.notified) ui.notifications.warn(woundErrorText(error));
 			console.error("Maelstrom | Wound change from the combat desk failed", error);
 		}
 	}

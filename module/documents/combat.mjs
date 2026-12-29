@@ -3,6 +3,7 @@ import { ask, select, number, injuryFields, addCondition } from "../apps/recover
 import { headFor, commit } from "../recovery-service.mjs";
 import { edition } from "../settings.mjs";
 import { escapeHTML } from "../display.mjs";
+import { actionErrorText } from "../wound-service.mjs";
 import { PHYSICAL_ATTRIBUTES } from "../constants.mjs";
 import { attackKinds } from "../weapon-kinds.mjs";
 import { stackNamedTerms } from "../rolls.mjs";
@@ -300,7 +301,7 @@ export function renderExchange(message,html) {
 		try {
 			if (resolving) await resolve(original,message);
 			else await defend(original);
-		} catch (error) { ui.notifications.warn(escapeHTML(error.message)); }
+		} catch (error) { if (!error.notified) ui.notifications.warn(actionErrorText(error)); }
 		finally { button.disabled = false; }
 	});
 	html.append(button);

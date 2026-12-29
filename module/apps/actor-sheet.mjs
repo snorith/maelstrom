@@ -5,7 +5,7 @@ import { SYSTEM_ID } from "../constants.mjs";
 import { CHECK_DRAG_TYPE } from "../ability-rolls.mjs";
 import {
 	woundStatus, retryWoundOperation, discardWoundRequest, woundCoordinatorControls,
-	pendingWoundOperation
+	pendingWoundOperation, woundErrorText
 } from "../wound-service.mjs";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
@@ -148,8 +148,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		} catch (error) {
 			if (error.code === "conflict") clearDraft();
 			if (edit && pendingWoundOperation(this.actor) === edit.operation) this.#pendingWoundEdit = edit;
-			const key = error.code === "unavailable" ? "MAELSTROM.wounds.journal.offline" : `MAELSTROM.wounds.coordinator.${error.code ?? "retryableWrite"}`;
-			if (!error.notified) ui.notifications.warn(game.i18n.has(key) ? game.i18n.localize(key) : game.i18n.localize("MAELSTROM.wounds.journal.offline"));
+			if (!error.notified) ui.notifications.warn(woundErrorText(error));
 		} finally {
 			if (this.#pendingWoundEdit?.operation !== pendingWoundOperation(this.actor)) this.#pendingWoundEdit = undefined;
 			this.render({ parts: ["attributes"] });

@@ -14,7 +14,12 @@ export const select = (name, title, choices, current) =>
 export async function ask(title, content, label = game.i18n.localize("MAELSTROM.combat.continue")) {
 	return foundry.applications.api.DialogV2.wait({
 		window: { title }, content: '<div class="flexcol" style="gap:8px">' + content + '</div>',
-		rejectClose: false, buttons: [
+		rejectClose: false,
+		// Core strips maxlength from dialog content, so restore it on the live inputs.
+		render: (_, dialog) => {
+			for (const input of dialog.element.querySelectorAll("input[data-maxlength]")) input.maxLength = Number(input.dataset.maxlength);
+		},
+		buttons: [
 			{ action: "continue", label, callback: (_,button) => {
 				const invalidNumber = Array.from(button.form.querySelectorAll('input[type="number"]'))
 					.some(input => !Number.isSafeInteger(input.valueAsNumber));
@@ -40,7 +45,7 @@ function journal(head) {
 }
 
 export function injuryFields(actor, suggestion = "") {
-	return `<label>Injury or effect<input name="note" maxlength="240" value="${escapeHTML(suggestion)}"></label>`
+	return `<label>Injury or effect<input name="note" data-maxlength="240" value="${escapeHTML(suggestion)}"></label>`
 		+ select("attribute",game.i18n.localize("MAELSTROM.combat.appliesTo"),Object.fromEntries(["all", ...Object.keys(actor.system.attributes)].map(k => [k,k])))
 		+ number("modifier",game.i18n.localize("MAELSTROM.combat.rollModifier"),0,-1000,1000) + number("rounds",game.i18n.localize("MAELSTROM.combat.roundBoundariesUntilExpiry0UntilTreated"));
 }

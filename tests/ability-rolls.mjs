@@ -157,10 +157,10 @@ test("hotbar commands embed only validated ids and run through fromUuid", async 
 	const target = { documentName: "Actor", rollAbility: (...args) => calls.push(args) };
 	const command = adapter.buildHotbarCommand({ kind: "ability", uuid: "Scene.s1.Token.t1.Actor.a1", key: "item1" });
 	const AsyncFunction = (async () => {}).constructor;
-	await new AsyncFunction("fromUuid", "ui", "scope", command)(async (uuid) => (calls.push(uuid), target), ui, { event: { shiftKey: true } });
+	await new AsyncFunction("fromUuid", "ui", "game", command)(async (uuid) => (calls.push(uuid), target), ui, { keyboard: { isModifierActive: (key) => key === "Shift" } });
 	assert.deepEqual(calls, ["Scene.s1.Token.t1.Actor.a1", ["item1", { quick: true }]]);
-	const missing = new AsyncFunction("fromUuid", "ui", "scope", command);
-	await missing(async () => null, ui, {});
+	const missing = new AsyncFunction("fromUuid", "ui", command);
+	await missing(async () => null, ui);
 	assert.equal(warnings.length, 1);
 });
 
@@ -456,4 +456,21 @@ test("targeted attacks share core mode options, blind fulfilment and edition-spe
 			assert.equal(data.flags.maelstrom.exchange.threshold,53);
 		}
 	}
+});
+
+test("invalid damage cards keep the selected visibility on both cores", async t => {
+	const { create, applyRollMode } = ChatMessage;
+	t.after(() => Object.assign(ChatMessage, { create, applyRollMode }));
+	const posted = [];
+	ChatMessage.create = async (data, options) => { posted.push({ data, options }); };
+	ChatMessage.applyRollMode = (data, mode) => { data.appliedMode = mode; };
+	const actor = makeActor();
+	settings["core.messageMode"] = "gm";
+	await actor.rollItemDamage("Sword", "BAD");
+	assert.deepEqual(posted[0].options, { messageMode: "gm" });
+	assert.equal(posted[0].data.appliedMode, undefined);
+	game.release.generation = 13;
+	settings["core.rollMode"] = "gmroll";
+	await actor.rollItemDamage("Sword", "BAD");
+	assert.equal(posted[1].data.appliedMode, "gmroll");
 });

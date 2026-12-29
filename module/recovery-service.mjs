@@ -1,5 +1,5 @@
 import { readWoundJournal, legacyTokenWoundOverrides } from "./wound-journal.mjs";
-import { woundStatus } from "./wound-service.mjs";
+import { woundStatus, actionErrorText } from "./wound-service.mjs";
 import { woundRequestId } from "./wound-ids.mjs";
 import { canonical } from "./encounter.mjs";
 import { advanceRound } from "./combat-rules.mjs";
@@ -44,7 +44,10 @@ export function trackRounds(combat, changes) {
 				if (game.users.activeGM?.id !== game.user.id) throw new Error(game.i18n.localize("MAELSTROM.combat.gmChanged"));
 				await tick(actor,combat.id,previous);
 			} catch (error) {
-				ui.notifications.warn(escapeHTML(actor.name) + " round " + previous + ": check history and retry missed round. " + escapeHTML(error.message),{permanent:true});
+				// An unconfirmed write retries itself. Anything else needs the GM.
+				const advice = error.code === "retryableWrite" ? "" : "check history and retry missed round. ";
+				ui.notifications.warn(escapeHTML(actor.name) + " round " + previous + ": " + advice
+					+ (error.notified ? "" : actionErrorText(error)),{permanent:true});
 			}
 		}
 	});

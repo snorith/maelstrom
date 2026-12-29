@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import {readFileSync} from "node:fs";
 import { test } from "node:test";
 import { attack, renderExchange, postRoll } from "../module/documents/combat.mjs";
+import { WoundOperationError } from "../module/wound-operations.mjs";
 import { nextWoundRevision, readWoundJournal } from "../module/wound-journal.mjs";
 
 test("a private reply preserves the original whisper audience and blind flag on 13 and 14", async () => {
@@ -23,7 +24,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	const messages=new Map(),warnings=[],dialogs=[],prompts=[],dice=[40,80,12];
 	const userSettings={characterSheet:1,messageMode:"public"};
 	const labels=JSON.parse(readFileSync(new URL("../lang/en.json",import.meta.url)));
-	globalThis.game={i18n:{localize:key=>labels[key]},messages,release:{generation:14},user:player,users:{activeGM:gm},socket:{connected:true},
+	globalThis.game={i18n:{localize:key=>labels[key],has:key=>key in labels},messages,release:{generation:14},user:player,users:{activeGM:gm},socket:{connected:true},
 		settings:{get:(_,key)=>userSettings[key]}};
 	globalThis.foundry={utils:{escapeHTML:s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;")},applications:{api:{DialogV2:{wait:options=>{
 		prompts.push(options);
@@ -113,6 +114,23 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	messages.set(impostor.id,impostor);
 	assert.equal(button(impostor),undefined);
 	dialogs.push({}, {formula:"3d6",armour:"2"},{damage:"10",bleed:"1",stun:"0"});
+	const write=target.applyWoundOperation;
+	for (const [error,expected] of [
+		[new WoundOperationError("retryableWrite"),[labels["MAELSTROM.wounds.coordinator.retryableWrite"]]],
+		[Object.assign(new WoundOperationError("conflict"),{notified:true}),[]]
+	]) {
+		const answers=[...dialogs],numbers=[...dice];
+		target.applyWoundOperation=async()=>{throw error;};
+		await button(second).click();
+		assert.deepEqual(warnings.splice(0),expected);
+		dialogs.push(...answers);
+		dice.push(...numbers);
+	}
+	target.applyWoundOperation=write;
+	const note={dataset:{maxlength:"240"}};
+	prompts.at(-1).render(null,{element:{querySelectorAll:selector=>selector==="input[data-maxlength]"?[note]:[]}});
+	assert.equal(note.maxLength,240);
+	assert.match(prompts.at(-1).content,/name="note" data-maxlength="240"/);
 	await button(second).click();
 	assert.deepEqual(warnings,[]);
 	assert.equal(prompts.at(-1).window.title, "Apply to Dombey & Son <Jr>");

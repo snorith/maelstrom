@@ -3,6 +3,7 @@ import { validateWoundOperation, WoundOperationError } from "./wound-operations.
 import { woundRequestId } from "./wound-ids.mjs";
 import { commitWoundRequest } from "./wound-journal.mjs";
 import { createWoundRevision, readWoundBaseline } from "./wound-database.mjs";
+import { escapeHTML } from "./display.mjs";
 
 const CHANNEL = `system.${SYSTEM_ID}`;
 const PROTOCOL = "wound-journal-v1";
@@ -28,6 +29,17 @@ export function woundStatus(actor) {
 	return unresolved.has(actor.uuid) ? "pending" : !game.socket?.connected || !game.users?.activeGM ? "unavailable" : "ready";
 }
 export const pendingWoundOperation = (actor) => unresolved.get(actor.uuid)?.operation;
+
+/** Localized text for a coordinator failure. Errors without a code count as unconfirmed writes. */
+export function woundErrorText(error) {
+	const key = `MAELSTROM.wounds.coordinator.${error?.code ?? "retryableWrite"}`;
+	return game.i18n.localize(game.i18n.has(key) ? key : "MAELSTROM.wounds.journal.offline");
+}
+
+/** Notification text for actions that can fail validation as well as a wound write. */
+export function actionErrorText(error, fallback = "") {
+	return error instanceof WoundOperationError ? woundErrorText(error) : escapeHTML(error?.message || fallback);
+}
 
 async function resolveActor(uuid) {
 	if (typeof uuid !== "string" || uuid.length > 256 || uuid.startsWith("Compendium.")) return null;
