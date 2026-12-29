@@ -24,6 +24,7 @@
 						<td><input type="number" name="{{this.baseName}}.orig" value="{{this.orig}}"/></td>
 						<td>
 							<a class="item-control" data-action="rollAttribute" data-attribute="{{this.key}}"
+								data-drag-kind="attribute" data-drag-key="{{this.key}}"
 								data-tooltip="{{this.rollLabel}}"><i class="fas fa-dice"></i></a>
 						</td>
 						<td><input type="number" name="{{this.baseName}}.temp" value="{{this.temp}}"/></td>
@@ -202,6 +203,7 @@
 							<div class="item-controls">
 								{{#if this.canRoll}}
 									<a class="item-control" data-action="rollAbility"
+										data-drag-kind="ability" data-drag-key="{{this.id}}"
 										data-tooltip="{{localize 'MAELSTROM.check.ability.roll'}}"><i class="fas fa-dice"></i></a>
 								{{/if}}
 								<a class="item-control" data-action="editItem" data-tooltip="{{localize 'MAELSTROM.abilities.controls.edit'}}"><i class="fas fa-edit"></i></a>

@@ -1,5 +1,6 @@
 import { edition } from "../settings.mjs";
 import { projectWoundJournal } from "../wound-journal.mjs";
+import { DEATH_MARGIN, healthStatus } from "../combat-rules.mjs";
 const { fields } = foundry.data;
 
 /** The ten Maelstrom attributes, in sheet order. */
@@ -213,7 +214,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		}
 
 		this.hp.wounds = this.totalWounds;
-		this.hp.max = this.attributes.endurance.current + 20;
+		this.hp.max = this.attributes.endurance.current + DEATH_MARGIN;
 		this.hp.value = this.hp.max - this.hp.wounds;
 	}
 
@@ -225,14 +226,16 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		);
 	}
 
+	get healthStatus() {
+		return healthStatus({ total: this.hp.wounds, previousTotal: this.previousWounds,
+			encounter: this.encounter, endurance: this.attributes.endurance.current }, edition());
+	}
+
 	get isUnconscious() {
-		const endurance = this.attributes.endurance.current;
-		return !!this.encounter?.down || this.hp.wounds > endurance ||
-			(this.hp.wounds === endurance && this.previousWounds > endurance &&
-				edition() === 1);
+		return this.healthStatus.unconscious;
 	}
 
 	get isDead() {
-		return !!this.encounter?.dead || this.hp.wounds > this.hp.max;
+		return this.healthStatus.dead;
 	}
 }

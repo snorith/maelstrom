@@ -118,7 +118,7 @@ export function buildHotbarCommand({ kind, uuid, key }) {
 	// The hotbar runs macros without passing its click event, so read the key state.
 	return [
 		"const rollTarget = await fromUuid(" + JSON.stringify(uuid) + ");",
-		'if (rollTarget?.documentName !== "Actor") return ui.notifications.warn(' + JSON.stringify("Actor not found.") + ");",
+		'if (rollTarget?.documentName !== "Actor") return ui.notifications.warn(game.i18n.localize("MAELSTROM.check.hotbar.missingActor"));',
 		"return rollTarget." + call + "(" + JSON.stringify(key) + ", { quick: game.keyboard.isModifierActive(\"Shift\") });"
 	].join("\n");
 }
@@ -131,7 +131,8 @@ export function hotbarKey({ kind, uuid, key }) {
 function hotbarSpec(data) {
 	if (data?.type === CHECK_DRAG_TYPE) return { kind: data.kind, uuid: data.uuid, key: String(data.key ?? "") };
 	if (data?.type === "Item" && typeof data.uuid === "string") {
-		const item = globalThis.fromUuidSync?.(data.uuid);
+		// Items inside a compendium actor cannot be read synchronously: leave those to core.
+		const item = globalThis.fromUuidSync?.(data.uuid, { strict: false });
 		if (item?.type !== "ability" || item.parent?.documentName !== "Actor") return null;
 		return { kind: "ability", uuid: item.parent.uuid, key: item.id };
 	}
@@ -173,7 +174,8 @@ export function registerAbilityRolls() {
 	});
 
 	Hooks.on("hotbarDrop", (bar, data, slot) => {
-		const spec = hotbarSpec(data);
+		// Core checks the lock only after this hook.
+		const spec = bar.locked ? null : hotbarSpec(data);
 		if (!spec) return undefined;
 		createHotbarMacro(spec, slot).catch((error) => console.error("Maelstrom | Hotbar drop failed", error));
 		return false;

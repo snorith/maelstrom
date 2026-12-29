@@ -1,4 +1,4 @@
-Status: reviewed implementation · rev 8 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High, Codex Terra, Claude Opus 5.6 · verification: 84 tests passed on Foundry 14.365 and 13.351, live QA pending
+Status: reviewed implementation · rev 9 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High, Codex Terra, Claude Opus 5.6 · verification: 88 tests passed on Foundry 14.365 and 13.351, live QA pending
 
 # Combat and recovery
 
@@ -92,3 +92,12 @@ Scope: commit a55efd6 first, then the module and template diff from 35a23bf. Cod
 - Both noted that the tests stub core's visibility and dialog rendering. Those links were checked by reading core source, so live QA still has to cover them.
 
 A search of every card creation, maxlength attribute, macro event use, status hook and raw error message in module/ found no further instances of the five defects.
+
+### Pasted review, rev 9
+
+Seventeen findings (10 P2, 7 P3) from a review supplied without the reviewer's name, covering the branch against 35a23bf. Each was checked against the code and installed core source on 14.365 and 13.351.
+
+- Folded as reported: 2, 4, 6 to 17. Invalid recovery input now keeps the dialog open. A locked hotbar is respected. Combat, desk, recovery and setting text comes from lang/en.json, while stored outcome ids stay raw. Sheet and combat targets, health status, the extra-bleeding prompt and healing intervals each have one definition. Unused roll options are gone. The desk retitles on rename and is not reused while closing. README, SPEC, the damage-type field and escaped notices are corrected. Dice icons are draggable.
+- 1, rejected. Core sends delta requests to the ActorDelta, but EmbeddedCollectionDelta.createDocument sets the item's parent to the synthetic actor. Running that method from both installed versions returned the synthetic actor. Item hooks therefore already match entry.scope and the desk's actor.
+- 3, partly folded. Healing is now offered only when a non-excluded wound is above 0, and downtime uses the same test. Blank slots still become 0 inside healStep: stored revisions replay through it and are compared exactly, so preserving blanks would make existing histories invalid. A test covers such a history. The macro API is not gated.
+- 5, partly folded. Core catches hook errors, so the drop logged an error and then created core's sheet shortcut. The lookup is now non-strict, which removes the error and keeps the sheet shortcut. Roll shortcuts for items inside compendium actors remain unsupported, since the hook must answer before such an item can be loaded.

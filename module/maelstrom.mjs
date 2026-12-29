@@ -79,8 +79,8 @@ Hooks.once("init", () => {
 
 function registerSystemSettings() {
 	game.settings.register(SYSTEM_ID, "autoRounds", {
-		name: "Automatic combat rounds",
-		hint: "The active GM applies bleeding, bandaging, stun and timed effects when a round ends.",
+		name: "MAELSTROM.settings.autoRounds.name",
+		hint: "MAELSTROM.settings.autoRounds.hint",
 		scope: "world", config: true, type: Boolean, default: false
 	});
 	game.settings.register(SYSTEM_ID, "characterSheet", {

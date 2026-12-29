@@ -1,11 +1,12 @@
 import { WoundOperationError } from "../module/wound-operations.mjs";
 import assert from "node:assert/strict";
+import { i18n } from "./helpers/i18n.mjs";
 import { test } from "node:test";
 import { combatOutcome, opposed, damageResult, conditionModifier, advanceRound, healingInterval, specialTable } from "../module/combat-rules.mjs";
-import { canonical, healDays, validEncounter } from "../module/encounter.mjs";
+import { canHeal, canonical, healDays, validEncounter } from "../module/encounter.mjs";
 import { readWoundJournal, nextWoundRevision, commitWoundRequest } from "../module/wound-journal.mjs";
 import { applyWoundOperation } from "../module/wound-operations.mjs";
-import { trackRounds } from "../module/recovery-service.mjs";
+import { trackRounds, notifyStatus } from "../module/recovery-service.mjs";
 
 const baseline = {wounds:Array(11).fill(0),bloodloss:0};
 function fixture() {
@@ -33,8 +34,8 @@ test("opposed results, high scores, armour thresholds and edition differences", 
 	assert.equal(damageResult("hit",13,3,"blunt",3).stun,2);
 	assert.equal(damageResult("hit",10,0,"firearm",2).bleed,1);
 	assert.deepEqual([1,2,3].map(e=>damageResult("half",7,1,"other",e).damage),[3,3,2]);
-	assert.match(specialTable("critical","blunt",false,3,91),/171.*Unlisted/);
-	assert.match(specialTable("fumble","firearm",true,2,91),/107/);
+	assert.deepEqual(specialTable("critical","blunt",false,3,91),{result:"critical",category:"blunt",page:171,roll:91,gap:true});
+	assert.deepEqual(specialTable("free-fumble","firearm",true,2,91),{result:"fumble",category:"firearm",page:107,roll:91,gap:false});
 });
 
 test("attack, duplicate, undo, correction, interrupted correction and transport retries", async () => {
@@ -105,7 +106,7 @@ test("round effects, bandaging order, duplicate linked combatants, repeat and re
 	push(op("edit:start",canonical(state)));
 	assert.equal(push(op("round:fight:1",baseline)),"conflict");
 	const actor={uuid:"Actor.test",type:"character",items,system:{_source:{wounds:baseline}},applyWoundOperation:push};
-	globalThis.game={settings:{get:()=>true},users:{activeGM:{id:"gm"}},user:{id:"gm",isGM:true},socket:{connected:true}};
+	globalThis.game={i18n,settings:{get:()=>true},users:{activeGM:{id:"gm"}},user:{id:"gm",isGM:true},socket:{connected:true}};
 	const combat={id:"fight",previous:{round:1},combatants:[{actor},{actor}]};
 	await trackRounds(combat,{round:2});
 	await trackRounds(combat,{round:2});
@@ -115,7 +116,6 @@ test("round effects, bandaging order, duplicate linked combatants, repeat and re
 	const notices=[];
 	globalThis.ui={notifications:{warn:text=>notices.push(text)}};
 	globalThis.foundry={utils:{escapeHTML:String}};
-	game.i18n={has:()=>true,localize:key=>key};
 	actor.name="Hero";
 	push(op("edit:bleed",{...baseline,bloodloss:1}));
 	for (const error of [new WoundOperationError("retryableWrite"),Object.assign(new WoundOperationError("conflict"),{notified:true})]) {
@@ -123,20 +123,29 @@ test("round effects, bandaging order, duplicate linked combatants, repeat and re
 		combat.previous.round=2;
 		await trackRounds(combat,{round:3});
 	}
-	assert.match(notices[0],/^Hero round 2: MAELSTROM\.wounds\.coordinator\.retryableWrite$/);
-	assert.match(notices[1],/^Hero round 2: check history and retry missed round\. $/);
+	assert.match(notices[0],/^Hero round 2: The wound change is awaiting confirmation/);
+	assert.match(notices[1],/^Hero round 2: check history and retry missed round\.$/);
 });
 
 test("downtime confirms once, skips unchanged wounds and refuses incomplete intervals", async () => {
 	const {manage} = await import("../module/apps/recovery.mjs");
 	const forms = [], notices = [], writes = [];
-	globalThis.game = {user:{isGM:true},socket:{connected:true},users:{activeGM:{}},settings:{get:()=>1},i18n:{localize:k=>k}};
+	globalThis.game = {user:{isGM:true},socket:{connected:true},users:{activeGM:{}},settings:{get:()=>1},i18n};
 	globalThis.ui = {notifications:{info:s=>notices.push(s)}};
 	globalThis.foundry = {utils:{escapeHTML:String},applications:{api:{DialogV2:{wait:()=>forms.shift()}}}};
 	const actor = {uuid:"Actor.rest",items:[],system:{_source:{wounds:structuredClone(baseline)}},applyWoundOperation:op=>writes.push(op)};
 	forms.push({days:"1",rest:"on",care:"on"});
 	await manage(actor,"downtime");
 	assert.equal(notices.length,1);
+	// Blank slots normalize to 0, which is not healing. Nor is an excluded wound.
+	for (const wounds of [Array(11).fill(null),[null,-0.5,...Array(9).fill(0)]]) {
+		actor.system._source.wounds.wounds = wounds;
+		forms.push({days:"1",rest:"on",care:"on"});
+		await manage(actor,"downtime");
+	}
+	assert.equal(notices.length,3);
+	assert.equal(writes.length,0);
+	actor.system._source.wounds = structuredClone(baseline);
 	actor.system._source.wounds.wounds[0]=4;
 	forms.push({days:"1"});
 	await assert.rejects(manage(actor,"downtime"),/No complete interval/);
@@ -148,4 +157,68 @@ test("downtime confirms once, skips unchanged wounds and refuses incomplete inte
 	assert.equal(writes.length,1);
 	assert.equal(writes[0].after.wounds[0],2);
 	assert.ok(validEncounter(writes[0]));
+});
+
+test("healing is offered only for wounds it would reduce, and old blank-slot histories still replay", () => {
+	assert.equal(canHeal({wounds:[4,null,0,-1]}),true);
+	assert.equal(canHeal({wounds:[4,null],encounter:{excluded:[0]}}),false);
+	assert.equal(canHeal({wounds:[4,2],encounter:{excluded:[0]}}),true);
+	assert.equal(canHeal({wounds:[null,0,-1]}),false);
+	// Recorded before this check existed: healing turned every blank slot into 0.
+	const blank = {wounds:[2,...Array(10).fill(null)],bloodloss:null};
+	const record = nextWoundRevision(readWoundJournal([],"Actor.blank",blank),
+		{id:"blank-slot-request",senderId:"gm",operation:{type:"healAll"}});
+	const stored = record.flags.maelstrom.woundJournal;
+	stored.state = {wounds:[1,...Array(10).fill(0)],bloodloss:null};
+	assert.deepEqual(readWoundJournal([record],"Actor.blank",blank).state,stored.state);
+});
+
+test("an invalid recovery form stays open with a warning and never reaches core's click handler", async () => {
+	const { ask } = await import("../module/apps/recovery.mjs");
+	const warnings = [], events = [];
+	let options, click;
+	globalThis.game = {i18n};
+	globalThis.ui = {notifications:{warn:text=>warnings.push(text)}};
+	globalThis.foundry = {utils:{escapeHTML:String},applications:{api:{DialogV2:{wait:config=>{options=config;}}}}};
+	await ask("Downtime","");
+	const input = {valueAsNumber:NaN};
+	const form = {querySelectorAll:()=>[input],checkValidity:()=>true,reportValidity:()=>events.push("report")};
+	const button = {form,addEventListener:(_,fn)=>{click=fn;}};
+	options.render(null,{element:{querySelector:()=>button,querySelectorAll:()=>[]}});
+	const press = () => click({preventDefault:()=>events.push("prevent"),stopPropagation:()=>events.push("stop")});
+	for (const value of [NaN,1.5]) {
+		input.valueAsNumber = value;
+		press();
+	}
+	assert.deepEqual(events,["prevent","stop","report","prevent","stop","report"]);
+	assert.equal(warnings.length,2);
+	input.valueAsNumber = 3;
+	press();
+	assert.equal(events.length,6);
+	form.checkValidity = () => false;
+	press();
+	assert.equal(events.length,9);
+});
+
+test("status notices follow the sheet, including Domesday recovery to exactly END", () => {
+	const warnings = [];
+	globalThis.game = {i18n,settings:{get:()=>1}};
+	globalThis.ui = {notifications:{warn:text=>warnings.push(text)}};
+	globalThis.foundry = {utils:{escapeHTML:String}};
+	const {items,push,op,head} = fixture();
+	const actor = {uuid:"Actor.test",name:"Hero",isOwner:true,items,
+		system:{attributes:{endurance:{current:21}},_source:{wounds:baseline}}};
+	const apply = operation => {
+		assert.equal(push(operation),null);
+		notifyStatus({...items.at(-1),parent:actor});
+		return warnings.splice(0);
+	};
+	const wounds = value => ({wounds:[value,...Array(10).fill(0)],bloodloss:0});
+	assert.deepEqual(apply(op("edit:a",wounds(25))),["Hero is unconscious."]);
+	assert.deepEqual(apply(op("edit:b",wounds(21))),[]);
+	assert.deepEqual(apply(op("edit:c",wounds(45))),["Hero is dead."]);
+	assert.deepEqual(apply(op("undo:3",head().history.last.before)),["Hero is unconscious."]);
+	assert.deepEqual(apply(op("edit:d",wounds(22))),[]);
+	assert.deepEqual(apply(op("edit:e",wounds(5))),[]);
+	assert.deepEqual(apply(op("edit:f",wounds(21))),[]);
 });

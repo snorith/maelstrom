@@ -1,13 +1,15 @@
-import { combatOutcome, opposed, conditionModifier, damageResult, specialTable } from "../combat-rules.mjs";
+import { combatOutcome, opposed, damageResult, specialTable } from "../combat-rules.mjs";
 import { ask, select, number, injuryFields, addCondition } from "../apps/recovery.mjs";
 import { headFor, commit } from "../recovery-service.mjs";
 import { edition } from "../settings.mjs";
 import { escapeHTML } from "../display.mjs";
 import { actionErrorText } from "../wound-service.mjs";
-import { PHYSICAL_ATTRIBUTES } from "../constants.mjs";
 import { attackKinds } from "../weapon-kinds.mjs";
 import { stackNamedTerms } from "../rolls.mjs";
-import { defaultRollMode, evaluateRoll, messageModeOption, normalizeRollMode, rollModeOptions } from "../ability-rolls.mjs";
+import { describeTarget } from "../roll-target.mjs";
+import {
+	defaultRollMode, evaluateRoll, messageModeOption, normalizeRollMode, renderTermsHTML, rollModeOptions
+} from "../ability-rolls.mjs";
 
 const weapons = actor => actor.items.filter(i => i.type === "weapon");
 const choices = actor => Object.fromEntries(weapons(actor).map(i => [i.id,i.name]));
@@ -29,29 +31,35 @@ function modeFor(message) {
 	return message.whisper.every(id => id === message.author?.id) ? "self" : "gm";
 }
 
-function targetNumber(actor, attribute, weapon, situational) {
-	const base = actor.system.attributes[attribute]?.current;
-	if (!Number.isFinite(base)) throw new Error(game.i18n.localize("MAELSTROM.combat.checkTheSelectedAttribute"));
-	const armour = PHYSICAL_ATTRIBUTES.includes(attribute) ? actor.system.armour.penalty || 0 : 0;
-	const effects = conditionModifier(actor.system.encounter,attribute,edition());
-	const modifiers = [
-		{ label:"armour", value:armour }, { label:"equipment", value:weapon },
-		{ label:"conditions", value:effects }, { label:"situation", value:situational }
-	];
-	const primary = { label:attribute, value:base };
-	const { total } = stackNamedTerms(primary, modifiers);
-	const detail = [primary, ...modifiers].map(({label,value}) => `${label} ${value}`).join(", ");
-	return { total, detail };
+// Cards and receipts store outcome ids. These supply only the displayed words.
+const outcomeText = outcome => game.i18n.localize("MAELSTROM.roll.outcome." + outcome);
+const resultText = result => game.i18n.localize("MAELSTROM.combatResult." + result);
+
+function specialText({ result, category, page, roll, gap }) {
+	return [resultText(result), game.i18n.localize("MAELSTROM.special." + category),
+		game.i18n.format("MAELSTROM.special.page", { page }), game.i18n.format("MAELSTROM.special.roll", { roll }),
+		gap ? game.i18n.localize("MAELSTROM.special.gap") : ""].filter(Boolean).join(" · ");
 }
 
-async function check(actor, attribute, modifier, situation, title, flags, mode, automatic = false, parent) {
+function targetNumber(actor, attribute, weapon, defending, situation) {
+	if (!Number.isFinite(actor.system.attributes[attribute]?.current)) throw new Error(game.i18n.localize("MAELSTROM.combat.checkTheSelectedAttribute"));
+	const { base, modifiers } = describeTarget(actor, attribute, [
+		{ label: weapon?.name, value: defending ? weapon?.system.ds : weapon?.system.as },
+		{ label: game.i18n.localize("MAELSTROM.check.term.situation"), value: situation }
+	]);
+	return stackNamedTerms(base, modifiers);
+}
+
+async function check(actor, attribute, weapon, situation, title, flags, mode, automatic = false, parent) {
 	if (!Number.isInteger(situation) || Math.abs(situation) > 1000) throw new Error(game.i18n.localize("MAELSTROM.combat.invalidCheckRequestAFreshRoll"));
-	const target = targetNumber(actor,attribute,modifier || 0,situation);
+	const target = targetNumber(actor,attribute,weapon,flags.stage === "defence",situation);
 	const roll = await evaluateRoll(new Roll("1d100"),mode);
 	const outcome = automatic ? "criticalfail" : combatOutcome(roll.total,target.total,edition());
 	const result = flags.stage === "defence" ? opposed(card(parent).outcome,outcome) :
 		flags.free ? opposed(outcome,"fail") : "";
-	const flavor = `<h3>${escapeHTML(title)}</h3>${escapeHTML(target.detail)} = ${target.total}<br><strong>${automatic ? "Unconscious · " : ""}${outcome}</strong>${result ? "<p>Result · "+result+"</p>" : ""}`;
+	const verdict = [automatic ? game.i18n.localize("MAELSTROM.combat.unconscious") : "", outcomeText(outcome)].filter(Boolean).join(" · ");
+	const flavor = `<h3>${escapeHTML(title)}</h3>${renderTermsHTML(target)}<p>${escapeHTML(game.i18n.format("MAELSTROM.roll.outcome.attribute.value.modified", { value: target.total }))}</p><strong>${escapeHTML(verdict)}</strong>`
+		+ (result ? `<p>${escapeHTML(game.i18n.format("MAELSTROM.combat.resultLine", { result: resultText(result) }))}</p>` : "");
 	return postRoll(roll,{speaker:ChatMessage.getSpeaker({actor}),flavor,
 		flags:{maelstrom:{exchange:{...flags,outcome,situation,threshold:target.total,edition:edition()}}}},mode,parent);
 }
@@ -78,20 +86,20 @@ export async function attack(actor, item, counter = null) {
 		throw new Error(game.i18n.localize("MAELSTROM.combat.targetOneOtherCharacterToken"));
 	const types = attackKinds(edition());
 	const modes = Object.fromEntries(rollModeOptions().map(({id,label}) =>
-		[id, id === normalizeRollMode("self") ? "Self only (practice)" : game.i18n.localize(label)]));
+		[id, id === normalizeRollMode("self") ? game.i18n.localize("MAELSTROM.combat.selfOnlyPractice") : game.i18n.localize(label)]));
 	const skill = item.system.attributes.attack;
 	const data = await ask(counter ? game.i18n.localize("MAELSTROM.combat.freeAttackNoSpecialOptions") : game.i18n.localize("MAELSTROM.combat.attack"),
 		`<strong>${escapeHTML(item.name)} → ${escapeHTML(token.name)}</strong>`
-		+ (actor.system.isDead || actor.system.isUnconscious || actor.system.encounter?.stun ? "<b>Incapacitated. Proceed only with referee approval.</b>" : "")
-		+ select("kind",game.i18n.localize("MAELSTROM.combat.weaponType"),{"":"Choose a type",...types},item.system.kind)
+		+ (actor.system.isDead || actor.system.isUnconscious || actor.system.encounter?.stun ? "<b>" + escapeHTML(game.i18n.localize("MAELSTROM.combat.incapacitated")) + "</b>" : "")
+		+ select("kind",game.i18n.localize("MAELSTROM.combat.weaponType"),{"":game.i18n.localize("MAELSTROM.combat.chooseAType"),...types},item.system.kind)
 		+ select("route",game.i18n.localize("MAELSTROM.combat.fumbleTable"),{hand:game.i18n.localize("MAELSTROM.combat.handThrown"),missile:game.i18n.localize("MAELSTROM.combat.missile")},skill==="missile"?"missile":"hand")
 		+ number("situation",game.i18n.localize("MAELSTROM.combat.situationalModifier"),0,-1000,1000)
-		+ (counter ? "" : select("mode","Visibility",modes,defaultRollMode())), "Roll attack");
+		+ (counter ? "" : select("mode",game.i18n.localize("MAELSTROM.combat.visibility"),modes,defaultRollMode())), game.i18n.localize("MAELSTROM.combat.rollAttack"));
 	if (!data) return;
 	if (!data.kind || !Object.hasOwn(types,data.kind)) throw new Error(game.i18n.localize("MAELSTROM.combat.chooseAWeaponType"));
 	const mode = normalizeRollMode(counter?.mode ?? data.mode, "");
 	if (!mode) return;
-	return check(actor,skill,item.system.as,+data.situation,item.name + " → " + token.name,{
+	return check(actor,skill,item,+data.situation,item.name + " → " + token.name,{
 		stage:mode === normalizeRollMode("self") && !counter ? "practice" : "attack",source:actor.uuid,token:token.uuid,target:token.actor.uuid,
 		weapon:item.id,formula:item.system.damage,kind:data.kind,missile:data.route==="missile",free:!!counter,origin:counter?.parent.id ?? ""
 	},mode,false,counter?.parent);
@@ -123,7 +131,8 @@ async function defend(message, stale) {
 	if (!target.isOwner || f.free) return;
 	requireSelection(message,target,stale);
 	if (stale && !game.user.isGM) return;
-	const data = await ask((stale ? game.i18n.localize("MAELSTROM.combat.replaceDefence") : "Defend") + " " + target.name,select("weapon",game.i18n.localize("MAELSTROM.combat.weaponOrShield"),{"":"No weapon",...choices(target)},"")
+	const data = await ask(stale ? game.i18n.format("MAELSTROM.combat.replaceDefenceFor", { name: target.name })
+		: game.i18n.format("MAELSTROM.combat.defendFor", { name: target.name }),select("weapon",game.i18n.localize("MAELSTROM.combat.weaponOrShield"),{"":game.i18n.localize("MAELSTROM.combat.noWeapon"),...choices(target)},"")
 		+ number("situation",game.i18n.localize("MAELSTROM.combat.defenceModifierIncludingAnySplit"),0,-1000,1000),game.i18n.localize("MAELSTROM.combat.rollDefence"));
 	if (!data) return;
 	const item = target.items.get(data.weapon);
@@ -140,7 +149,7 @@ async function defend(message, stale) {
 		if (!stillStale) throw new Error(game.i18n.localize("MAELSTROM.combat.alreadyDefended"));
 		reply.replaces = stale.id;
 	}
-	await check(target,attr,item?.system.ds,+data.situation,"Defence against " + (message.speaker.alias ?? "attack"),
+	await check(target,attr,item,+data.situation,game.i18n.format("MAELSTROM.combat.defenceAgainst", { name: message.speaker.alias ?? game.i18n.localize("MAELSTROM.combat.anAttack") }),
 		reply,modeFor(message),target.system.isUnconscious || target.system.isDead,message);
 }
 
@@ -159,11 +168,11 @@ function verifyCheck(message, actor, defending) {
 		|| (f.weapon && item?.type !== "weapon") || (defending && f.actor !== actor.uuid)
 		|| (f.free && !message.author?.isGM)) throw new Error(game.i18n.localize("MAELSTROM.combat.invalidCheckRequestAFreshRoll"));
 	const attribute = defending ? item?.system.attributes.defence ?? "defence" : item.system.attributes.attack;
-	const target = targetNumber(actor,attribute,(defending ? item?.system.ds : item.system.as) ?? 0,f.situation);
+	const target = targetNumber(actor,attribute,item,defending,f.situation);
 	const automatic = defending && (actor.system.isUnconscious || actor.system.isDead);
 	const outcome = automatic ? "criticalfail" : combatOutcome(roll.total,target.total,edition());
 	if (outcome !== f.outcome || f.threshold !== target.total) throw new Error(game.i18n.localize("MAELSTROM.combat.rollOrTargetChangedRequestAFresh"));
-	return `<p>${escapeHTML(item?.name ?? game.i18n.localize("MAELSTROM.combat.unarmed"))} · d100 ${roll.total} vs ${target.total}<br>${escapeHTML(target.detail)}</p>`;
+	return `<p>${escapeHTML(item?.name ?? game.i18n.localize("MAELSTROM.combat.unarmed"))} · ${escapeHTML(game.i18n.format("MAELSTROM.combat.rollAgainst", { roll: roll.total, target: target.total }))}</p>${renderTermsHTML(target)}`;
 }
 
 async function resolve(message, reply) {
@@ -208,12 +217,12 @@ async function resolve(message, reply) {
 		}
 	}
 	const result = opposed(f.outcome,f.free ? "fail" : def.outcome);
-	const summary = rolls + `${escapeHTML(source.name)} · ${escapeHTML(weapon.name)} (${escapeHTML(f.kind)}, ${f.missile ? "missile" : "hand / thrown"}) → ${escapeHTML(target.name)}<p>${f.outcome} vs ${f.free?"fail":def.outcome} → <b>${result}</b></p>`;
+	const summary = rolls + `${escapeHTML(source.name)} · ${escapeHTML(weapon.name)} (${escapeHTML(attackKinds(edition())[f.kind])}, ${escapeHTML(f.missile ? game.i18n.localize("MAELSTROM.combat.missile") : game.i18n.localize("MAELSTROM.combat.handThrown"))}) → ${escapeHTML(target.name)}<p>${escapeHTML(game.i18n.format("MAELSTROM.combat.outcomeAgainst", { attack: outcomeText(f.outcome), defence: outcomeText(f.free ? "fail" : def.outcome) }))} → <b>${escapeHTML(resultText(result))}</b></p>`;
 	if (!await ask(game.i18n.localize("MAELSTROM.combat.refereeReview"),summary + game.i18n.localize("MAELSTROM.combat.checkActorsModifiersAndRollsBeforeProceeding"), game.i18n.localize("MAELSTROM.combat.resolve"))) return;
 	let note = "";
 	if (["critical","serious","fumble","free-fumble"].includes(result)) {
-		const roll = await dice(source,"1d100","Special result · "+result,mode,message);
-		note = specialTable(result,f.kind,f.missile,edition(),roll);
+		const roll = await dice(source,"1d100",game.i18n.format("MAELSTROM.combat.specialResult", { result: resultText(result) }),mode,message);
+		note = specialText(specialTable(result,f.kind,f.missile,edition(),roll));
 	}
 	if (["miss","bonus","free","fumble","free-fumble"].includes(result)) {
 		const free = result.startsWith("free");
@@ -221,9 +230,9 @@ async function resolve(message, reply) {
 		const tokens = source.getActiveTokens(false,true).filter(t => t.actor?.uuid === source.uuid);
 		const data = await ask(game.i18n.localize("MAELSTROM.combat.combatResult"),summary + escapeHTML(note) +
 			(result === "bonus" ? game.i18n.localize("MAELSTROM.combat.defenderGains10OnTheNextAttack") : "")
-			+ (movement ? game.i18n.localize("MAELSTROM.combat.defenderMayMoveHalfSpeed") : free ? select("counter",game.i18n.localize("MAELSTROM.combat.optionalFreeAttack"),{"":"Decline",...choices(target)},"")
+			+ (movement ? game.i18n.localize("MAELSTROM.combat.defenderMayMoveHalfSpeed") : free ? select("counter",game.i18n.localize("MAELSTROM.combat.optionalFreeAttack"),{"":game.i18n.localize("MAELSTROM.combat.decline"),...choices(target)},"")
 			+ select("token",game.i18n.localize("MAELSTROM.combat.counterattackTarget"),Object.fromEntries(tokens.map(t => [t.uuid,t.name]))) : "")
-			+ (note ? "<p>Resolve the fumble on the attacker via Injuries.</p>" : ""),"Acknowledge");
+			+ (note ? "<p>" + escapeHTML(game.i18n.localize("MAELSTROM.combat.resolveFumble")) + "</p>" : ""),game.i18n.localize("MAELSTROM.combat.acknowledge"));
 		if (!data) return;
 		binding(message);
 		let extra = {};
@@ -236,15 +245,15 @@ async function resolve(message, reply) {
 			binding(message);
 		}
 		ensureCurrent();
-		await commit(target,head,head.state,"Attack: "+result+" "+note,"attack:"+message.id,extra);
+		await commit(target,head,head.state,game.i18n.format("MAELSTROM.combat.attackLabel", { result: [resultText(result), note].filter(Boolean).join(" · ") }),"attack:"+message.id,extra);
 		return;
 	}
 	const data = await ask(game.i18n.localize("MAELSTROM.combat.damage"),summary + escapeHTML(note) +
-		`<label>Damage formula<input name="formula" required value="${escapeHTML(weapon.system.damage)}"></label>`
+		`<label>${escapeHTML(game.i18n.localize("MAELSTROM.combat.damageFormula"))}<input name="formula" required value="${escapeHTML(weapon.system.damage)}"></label>`
 		+ number("armour",game.i18n.localize("MAELSTROM.combat.armourRating"),target.system.armour.ar ?? 0),game.i18n.localize("MAELSTROM.combat.rollDamage"));
 	if (!data) return;
 	binding(message);
-	const rolled = await dice(source,data.formula,weapon.name+" · "+result,mode,message);
+	const rolled = await dice(source,data.formula,weapon.name+" · "+resultText(result),mode,message);
 	const outcome = damageResult(result,rolled,+data.armour,f.kind,edition());
 	await applyHit(target,head,message,outcome,note,undefined,ensureCurrent);
 }
@@ -256,18 +265,18 @@ export async function correct(actor,head,last) {
 }
 
 async function applyHit(target,head,message,outcome,note,undo,ensureCurrent) {
-	const data = await ask(undo ? game.i18n.localize("MAELSTROM.combat.correctAttack") : "Apply to " + target.name,
+	const data = await ask(undo ? game.i18n.localize("MAELSTROM.combat.correctAttack") : game.i18n.format("MAELSTROM.combat.applyTo", { name: target.name }),
 		number("damage",game.i18n.localize("MAELSTROM.combat.newWoundAfterArmour"),outcome.damage)
 		+ number("bleed",game.i18n.localize("MAELSTROM.combat.additionalBloodLossPerRound"),outcome.bleed)
 		+ number("stun",game.i18n.localize("MAELSTROM.combat.stunBoundaries2RestOfThisRound"),outcome.stun)
-		+ '<label><input type="checkbox" name="dead">Fatal result</label>' + injuryFields(target,note),game.i18n.localize("MAELSTROM.combat.confirm"));
+		+ '<label><input type="checkbox" name="dead">' + escapeHTML(game.i18n.localize("MAELSTROM.combat.fatalResult")) + "</label>" + injuryFields(target,note),game.i18n.localize("MAELSTROM.combat.confirm"));
 	if (!data) return;
 	if (binding(message).target.uuid !== target.uuid) throw new Error(game.i18n.localize("MAELSTROM.combat.targetChanged"));
 	const next = structuredClone(head.state);
 	const e = next.encounter ??= {};
 	if (+data.damage) {
 		const slot = next.wounds.findIndex((v,i) => i < 10 && (v === null || v <= 0));
-		if (slot < 0) throw new Error("Track full. Record "+data.damage+" damage manually in injuries and adjust totals.");
+		if (slot < 0) throw new Error(game.i18n.format("MAELSTROM.combat.trackFull", { damage: data.damage }));
 		next.wounds[slot] = +data.damage;
 	}
 	next.bloodloss = (next.bloodloss ?? 0) + +data.bleed;
@@ -276,7 +285,7 @@ async function applyHit(target,head,message,outcome,note,undo,ensureCurrent) {
 	addCondition(e,data);
 	const key = undo ? "correction:"+message.id+":"+undo : "attack:"+message.id;
 	ensureCurrent?.();
-	await commit(target,head,next,"Attack · "+data.damage+" damage",key);
+	await commit(target,head,next,game.i18n.format("MAELSTROM.combat.attackDamageLabel", { damage: data.damage }),key);
 }
 
 export function renderExchange(message,html) {

@@ -1,13 +1,18 @@
-import { readWoundJournal, legacyTokenWoundOverrides } from "./wound-journal.mjs";
+import { readWoundJournal, woundTotal, legacyTokenWoundOverrides } from "./wound-journal.mjs";
 import { woundStatus, actionErrorText } from "./wound-service.mjs";
 import { woundRequestId } from "./wound-ids.mjs";
 import { canonical } from "./encounter.mjs";
-import { advanceRound } from "./combat-rules.mjs";
-import { autoRoundsEnabled } from "./settings.mjs";
+import { advanceRound, healthStatus } from "./combat-rules.mjs";
+import { autoRoundsEnabled, edition } from "./settings.mjs";
 import { escapeHTML } from "./display.mjs";
 
-export function headFor(actor) {
-	return readWoundJournal(Array.from(actor.items, item => item._source ?? item), actor.uuid,
+/** Replayed wound state, optionally as it stood at an earlier local revision. */
+export function headFor(actor, through = Infinity) {
+	const items = Array.from(actor.items, item => item._source ?? item).filter(item => {
+		const entry = item.flags?.maelstrom?.woundJournal;
+		return entry?.scope !== actor.uuid || entry.revision <= through;
+	});
+	return readWoundJournal(items, actor.uuid,
 		actor.system._source.wounds, legacyTokenWoundOverrides(actor));
 }
 
@@ -25,7 +30,7 @@ export async function tick(actor, combatId, round) {
 	if (head.history.events.has(event)) return;
 	const after = canonical(advanceRound(head.state));
 	if (JSON.stringify(after) === JSON.stringify(head.state)) return;
-	await commit(actor,head,after,"Completed round " + round,event);
+	await commit(actor,head,after,game.i18n.format("MAELSTROM.combat.completedRoundLabel", { round }),event);
 }
 
 let queue = Promise.resolve();
@@ -45,9 +50,10 @@ export function trackRounds(combat, changes) {
 				await tick(actor,combat.id,previous);
 			} catch (error) {
 				// An unconfirmed write retries itself. Anything else needs the GM.
-				const advice = error.code === "retryableWrite" ? "" : "check history and retry missed round. ";
-				ui.notifications.warn(escapeHTML(actor.name) + " round " + previous + ": " + advice
-					+ (error.notified ? "" : actionErrorText(error)),{permanent:true});
+				const advice = error.code === "retryableWrite" ? "" : game.i18n.localize("MAELSTROM.combat.retryMissedRound");
+				const details = [advice, error.notified ? "" : actionErrorText(error)].filter(Boolean).join(" ");
+				ui.notifications.warn(game.i18n.format("MAELSTROM.combat.roundFailed",
+					{ name: escapeHTML(actor.name), round: previous, details }),{permanent:true});
 			}
 		}
 	});
@@ -59,18 +65,17 @@ export function trackRounds(combat, changes) {
 export function notifyStatus(item) {
 	const entry = item.flags?.maelstrom?.woundJournal;
 	const actor = item.parent;
-	if (!actor?.isOwner || !entry || entry.error || entry.scope !== actor.uuid) return;
-	const before = entry.baseline ?? actor.items.find(i => {
-		const prior = i.flags?.maelstrom?.woundJournal;
-		return prior?.scope === entry.scope && prior.revision === entry.revision - 1;
-	})?.flags.maelstrom.woundJournal.state;
-	if (!before) return;
-	const end = actor.system.attributes.endurance.current;
-	const status = state => {
-		const n = state.wounds.reduce((a,b)=>a+b,0);
-		if (state.encounter?.dead || n > end + 20) return "dead";
-		if (state.encounter?.down || n > end) return "unconscious";
+	if (!actor?.isOwner || !entry || entry.error || entry.scope !== actor.uuid || actor.system.woundJournalError) return;
+	const status = ({ state, previousTotal }) => {
+		const { dead, unconscious } = healthStatus({ previousTotal, encounter: state.encounter,
+			total: woundTotal(state), endurance: actor.system.attributes.endurance.current }, edition());
+		return dead ? "dead" : unconscious ? "unconscious" : null;
 	};
-	const current = status(entry.state);
-	if (current && current !== status(before)) ui.notifications.warn(escapeHTML(actor.name) + " is " + current + ".");
+	const before = status(entry.baseline ? { state: entry.baseline, previousTotal: entry.baselinePreviousTotal }
+		: headFor(actor, entry.revision - 1));
+	const current = status(headFor(actor, entry.revision));
+	if (!current || current === before) return;
+	const name = escapeHTML(actor.name);
+	ui.notifications.warn(current === "dead" ? game.i18n.format("MAELSTROM.combat.isDead", { name })
+		: game.i18n.format("MAELSTROM.combat.isUnconscious", { name }));
 }

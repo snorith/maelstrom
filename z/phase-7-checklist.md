@@ -114,3 +114,4 @@ have both; v14 alone covers most risk.
 - Check 9 and 10 after armour for sharp, blunt and Gothic firearm hits. Confirm a full track never overwrites a wound. Check injury, exclusion, timed penalty, manual healing, downtime, undo and correction. Repeat after reconnect.
 - Test round automation off and on, duplicate linked tokens, manual bleed confirmation, jump, rewind, GM handover and missed-round recovery. Check one and two-round bandaging.
 - Try Roman rank, custom formula, free-text characteristic, hotbar drag, deleted item and Shift-click. Compare target preview with the chat breakdown.
+- Enter a decimal or clear a number in Downtime and Injury, by click and by Enter. The dialog must stay open with its values. Rename a character with the desk open. Close the desk and reopen it at once. Drop a roll on a locked hotbar.

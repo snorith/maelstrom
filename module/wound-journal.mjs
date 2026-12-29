@@ -7,7 +7,7 @@ const fail = () => { throw new WoundOperationError("invalidJournal"); };
 export const revisionId = (scope, revision) => woundLeaseId(`journal-v1:${scope}:${revision}`);
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const projections = new WeakMap();
-const total = state => state.wounds.reduce((sum, value) => sum + value, 0);
+export const woundTotal = state => state.wounds.reduce((sum, value) => sum + value, 0);
 
 /** Local derived-data cache only; authoritative commit reads always replay. */
 export function projectWoundJournal(actor, baseline) {
@@ -100,7 +100,7 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 				// rejected requests intervened.
 				const prior = previousTotal;
 				if (entry.request.operation.event?.startsWith("undo:")) previousTotal = beforeLastTotal;
-				else if (total(state) !== total(next.state)) previousTotal = total(state);
+				else if (woundTotal(state) !== woundTotal(next.state)) previousTotal = woundTotal(state);
 				beforeLastTotal = prior;
 				remember(history, entry.revision, state, entry.request.operation);
 			}

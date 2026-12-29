@@ -1,4 +1,4 @@
-import { advanceRound, canRest } from "./combat-rules.mjs";
+import { advanceRound, canRest, HEALING_INTERVALS } from "./combat-rules.mjs";
 
 const equal = (a,b) => JSON.stringify(a) === JSON.stringify(b);
 const integer = (n, max) => Number.isSafeInteger(n) && n >= 0 && n <= max;
@@ -43,9 +43,15 @@ export function validEncounter(op) {
 	return shape(op,["type","event","revision","before","after","label","counter",...(rest ? ["days","interval"] : [])])
 		&& label(op.event) && eventPattern.test(op.event) && label(op.label)
 		&& integer(op.revision,Number.MAX_SAFE_INTEGER) && validSnapshot(op.before) && validSnapshot(op.after)
-		&& (!rest || (integer(op.days,3660) && [1,2,7,14].includes(op.interval) && op.days >= op.interval));
+		&& (!rest || (integer(op.days,3660) && HEALING_INTERVALS.has(op.interval) && op.days >= op.interval));
 }
 
+/** Whether healing would reduce any wound. */
+export function canHeal({ wounds, encounter }) {
+	return wounds.some((v,i) => v > 0 && !encounter?.excluded?.includes(i));
+}
+
+// Blank slots become 0. Recorded revisions replay through this, so it must not change.
 export function healStep(state) {
 	const excluded = state.encounter?.excluded ?? [];
 	return canonical({ ...state, wounds: state.wounds.map((v,i) => excluded.includes(i) ? v : v > 0 ? v-1 : 0) });

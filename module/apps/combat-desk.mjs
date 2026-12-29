@@ -8,15 +8,14 @@
  * writes derived state itself.
  */
 
-import { autoRoundsEnabled } from "../settings.mjs";
+import { canHeal } from "../encounter.mjs";
 import { escapeHTML, formatSigned, zeroBlank } from "../display.mjs";
-import { MANAGE_ACTIONS } from "./recovery.mjs";
-import { ATTRIBUTES } from "../data/character-data.mjs";
+import { MANAGE_ACTIONS, conditionTarget, confirmManualBleed } from "./recovery.mjs";
 import { woundStatus, woundErrorText, actionErrorText } from "../wound-service.mjs";
 
 const { DialogV2 } = foundry.applications.api;
 
-const deskTitle = (actor) => `${actor.name} — Combat Desk`;
+const deskTitle = (actor) => game.i18n.format("MAELSTROM.desk.titleFor", { name: actor.name });
 
 /**
  * Open the combat desk for an actor. Reuses an already-open window for the
@@ -28,12 +27,14 @@ const deskTitle = (actor) => `${actor.name} — Combat Desk`;
 export async function openCombat(actor) {
 	try {
 		if (!actor || actor.documentName !== "Actor" || actor.type !== "character") {
-			ui.notifications.error("The combat desk needs a Maelstrom character.");
+			ui.notifications.error(game.i18n.localize("MAELSTROM.desk.needsCharacter"));
 			return;
 		}
 		if (!actor.isOwner) return;
+		// Core keeps a closing window registered until its animation ends.
 		const existing = Array.from(foundry.applications.instances.values())
-			.find((app) => app instanceof CombatDesk && app.actor?.uuid === actor.uuid);
+			.find((app) => app instanceof CombatDesk && app.actor?.uuid === actor.uuid
+				&& app.state > DialogV2.RENDER_STATES.NONE);
 		if (existing) {
 			existing.bringToFront?.();
 			return existing;
@@ -43,7 +44,7 @@ export async function openCombat(actor) {
 		return desk;
 	} catch (error) {
 		console.error("Maelstrom | Failed to open the combat desk", error);
-		ui.notifications.error("Could not open the combat desk.");
+		ui.notifications.error(game.i18n.localize("MAELSTROM.desk.openFailed"));
 	}
 }
 
@@ -55,8 +56,8 @@ export class CombatDesk extends DialogV2 {
 		...DialogV2.DEFAULT_OPTIONS,
 		classes: [...(DialogV2.DEFAULT_OPTIONS.classes ?? []), "maelstrom", "combat-desk"],
 		position: { width: 540, height: "auto" },
-		window: { ...(DialogV2.DEFAULT_OPTIONS.window ?? {}), title: "Combat Desk", resizable: false },
-		buttons: [{ action: "dismiss", label: "Close" }],
+		window: { ...(DialogV2.DEFAULT_OPTIONS.window ?? {}), title: "MAELSTROM.desk.name", resizable: false },
+		buttons: [{ action: "dismiss", label: "MAELSTROM.combat.close" }],
 		actions: {
 			...(DialogV2.DEFAULT_OPTIONS.actions ?? {}),
 			weaponAttack: CombatDesk.onWeaponAttack,
@@ -117,13 +118,11 @@ export class CombatDesk extends DialogV2 {
 		const barClass = ratio <= 0.25 ? " critical" : ratio <= 0.5 ? " hurt" : "";
 
 		const badges = [];
-		if (system.isDead) badges.push(["Dead", "dead"]);
+		if (system.isDead) badges.push([game.i18n.localize("MAELSTROM.combat.dead"), "dead"]);
 		// encounter.down now also reads as unconscious in derived data: one badge
-		else if (encounter?.down) badges.push(["Down", "down"]);
-		else if (system.isUnconscious) badges.push(["Unconscious", "unconscious"]);
-		const badgeHtml = badges.length
-			? badges.map(([text, cls]) => `<span class="desk-badge ${cls}">${text}</span>`).join("")
-			: "";
+		else if (encounter?.down) badges.push([game.i18n.localize("MAELSTROM.desk.down"), "down"]);
+		else if (system.isUnconscious) badges.push([game.i18n.localize("MAELSTROM.combat.unconscious"), "unconscious"]);
+		const badgeHtml = badges.map(([text, cls]) => `<span class="desk-badge ${cls}">${escapeHTML(text)}</span>`).join("");
 
 		// Slots 0..9 are ordinary wounds; the last slot is bloodloss damage
 		const wounds = Array.isArray(system.wounds?.wounds) ? system.wounds.wounds : [];
@@ -145,24 +144,24 @@ export class CombatDesk extends DialogV2 {
 		const bloodlossDamage = wounds[last];
 		const chips = [];
 		if (Number.isFinite(bleedingCount) && bleedingCount > 0) {
-			chips.push(`<span class="desk-chip bleed" data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.wounds.wounds.bleeding.title"))}">Bleeding ×${bleedingCount}</span>`);
+			chips.push(`<span class="desk-chip bleed" data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.wounds.wounds.bleeding.title"))}">${escapeHTML(game.i18n.format("MAELSTROM.desk.bleeding", { count: bleedingCount }))}</span>`);
 		}
 		if (Number.isFinite(bloodlossDamage) && bloodlossDamage > 0) {
-			chips.push(`<span class="desk-chip bloodloss" data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.wounds.wounds.bloodloss.damage"))}">Bloodloss ${bloodlossDamage}</span>`);
+			chips.push(`<span class="desk-chip bloodloss" data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.wounds.wounds.bloodloss.damage"))}">${escapeHTML(game.i18n.format("MAELSTROM.desk.bloodloss", { damage: bloodlossDamage }))}</span>`);
 		}
 		const armourBits = [
 			system.armour?.armour?.trim() || null,
-			Number.isFinite(system.armour?.ar) && system.armour.ar !== 0 ? `AR ${system.armour.ar}` : null,
-			Number.isFinite(system.armour?.penalty) && system.armour.penalty !== 0 ? `Penalty ${formatSigned(system.armour.penalty)}` : null
+			Number.isFinite(system.armour?.ar) && system.armour.ar !== 0 ? game.i18n.format("MAELSTROM.desk.armourRating", { value: system.armour.ar }) : null,
+			Number.isFinite(system.armour?.penalty) && system.armour.penalty !== 0 ? game.i18n.format("MAELSTROM.desk.armourPenalty", { value: formatSigned(system.armour.penalty) }) : null
 		].filter(Boolean).join(" · ");
 		if (armourBits) {
 			chips.push(`<span class="desk-chip armour" data-tooltip="${escapeHTML(game.i18n.localize("MAELSTROM.armour.armour.title"))}">${escapeHTML(armourBits)}</span>`);
 		}
 		if (Number.isFinite(encounter?.bandage) && encounter.bandage > 0) {
-			chips.push(`<span class="desk-chip bandage">Bandage ${encounter.bandage} round${encounter.bandage === 1 ? "" : "s"}</span>`);
+			chips.push(`<span class="desk-chip bandage">${escapeHTML(game.i18n.format("MAELSTROM.desk.bandage", { rounds: roundCount(encounter.bandage) }))}</span>`);
 		}
 		if (Number.isFinite(encounter?.stun) && encounter.stun > 0) {
-			chips.push(`<span class="desk-chip stun">Stun ${encounter.stun} round${encounter.stun === 1 ? "" : "s"}</span>`);
+			chips.push(`<span class="desk-chip stun">${escapeHTML(game.i18n.format("MAELSTROM.desk.stun", { rounds: roundCount(encounter.stun) }))}</span>`);
 		}
 
 		const statusHtml = `
@@ -181,26 +180,26 @@ export class CombatDesk extends DialogV2 {
 
 		const conditionsHtml = conditions.length ? `
 			<section class="desk-conditions">
-				<h3 class="desk-heading">Timed injuries &amp; conditions</h3>
+				<h3 class="desk-heading">${escapeHTML(game.i18n.localize("MAELSTROM.desk.conditions"))}</h3>
 				<ul>${conditions.map((condition) => {
 					const detail = [
-						condition.attribute ? `${escapeHTML(attributeName(condition.attribute))} ${escapeHTML(formatSigned(condition.modifier))}` : escapeHTML(formatSigned(condition.modifier)),
-						condition.rounds > 0 ? `${condition.rounds} round${condition.rounds === 1 ? "" : "s"}` : "no expiry"
+						condition.attribute ? `${escapeHTML(conditionTarget(condition.attribute))} ${escapeHTML(formatSigned(condition.modifier))}` : escapeHTML(formatSigned(condition.modifier)),
+						condition.rounds > 0 ? escapeHTML(roundCount(condition.rounds)) : escapeHTML(game.i18n.localize("MAELSTROM.desk.noExpiry"))
 					].filter(Boolean).join(" · ");
 					return `<li class="desk-condition"><strong>${escapeHTML(condition.label)}</strong><span class="detail">${detail}</span></li>`;
 				}).join("")}</ul>
 			</section>` : "";
 
 		const woundReady = status === "ready";
-		const canHeal = editable && woundReady && hp.wounds > 0;
+		const healable = editable && woundReady && canHeal({ wounds, encounter });
 		const canBleed = editable && woundReady && Number.isFinite(bleedingCount) && bleedingCount > 0;
 		const statusLine = woundReady ? "" : `<p role="status" class="desk-wound-status">${escapeHTML(game.i18n.localize(statusKey(status)))}</p>`;
 		const controlsHtml = `
 			<section class="desk-controls">
 				<div class="desk-buttons">
-					${textButton("rollInitiative", "fa-bolt", "Initiative", editable, game.i18n.localize("MAELSTROM.initiative.roll.title"))}
-					${textButton("healWounds", "fa-stethoscope", "Heal wounds", canHeal, game.i18n.localize("MAELSTROM.wounds.heal.one"))}
-					${textButton("bleedingDamage", "fa-droplet", "Bleed", canBleed, game.i18n.localize("MAELSTROM.wounds.wounds.bleeding.damage.one.round"))}
+					${textButton("rollInitiative", "fa-bolt", game.i18n.localize("MAELSTROM.initiative.header"), editable, game.i18n.localize("MAELSTROM.initiative.roll.title"))}
+					${textButton("healWounds", "fa-stethoscope", game.i18n.localize("MAELSTROM.desk.heal"), healable, game.i18n.localize("MAELSTROM.wounds.heal.one"))}
+					${textButton("bleedingDamage", "fa-droplet", game.i18n.localize("MAELSTROM.desk.bleed"), canBleed, game.i18n.localize("MAELSTROM.wounds.wounds.bleeding.damage.one.round"))}
 				</div>
 				${statusLine}
 			</section>`;
@@ -230,7 +229,7 @@ export class CombatDesk extends DialogV2 {
 							<td>${escapeHTML(zeroBlank(item.system.ds))}</td>
 							<td class="left-align-text">${escapeHTML(item.system.damage ?? "")}</td>
 							<td class="desk-weapon-actions">
-								${iconButton("weaponAttack", "fa-crosshairs", editable, "Targeted attack against the current target", item.id)}
+								${iconButton("weaponAttack", "fa-crosshairs", editable, game.i18n.localize("MAELSTROM.desk.attackTarget"), item.id)}
 								${iconButton("weaponDefence", "fa-shield-alt", editable, game.i18n.localize("MAELSTROM.weapons.roll.defence"), item.id)}
 								${canDamage
 									? iconButton("weaponDamage", "fa-dice-d20", true, game.i18n.localize("MAELSTROM.weapons.roll.damage"), item.id)
@@ -244,11 +243,11 @@ export class CombatDesk extends DialogV2 {
 
 		const gmHtml = game.user.isGM ? `
 			<section class="desk-gm">
-				<h3 class="desk-heading">Referee</h3>
+				<h3 class="desk-heading">${escapeHTML(game.i18n.localize("MAELSTROM.desk.referee"))}</h3>
 				<div class="desk-buttons">
 					${Object.entries(MANAGE_ACTIONS).map(([action, { icon, label }]) => {
 						return `<button type="button" class="desk-btn" data-action="manage" data-manage-action="${action}"
-							data-tooltip="Referee action: ${escapeHTML(label)}"><i class="fas ${icon}" aria-hidden="true"></i>${label}</button>`;
+							data-tooltip="${escapeHTML(game.i18n.format("MAELSTROM.desk.refereeAction", { action: game.i18n.localize(label) }))}"><i class="fas ${icon}" aria-hidden="true"></i>${escapeHTML(game.i18n.localize(label))}</button>`;
 					}).join("")}
 				</div>
 			</section>` : "";
@@ -268,9 +267,9 @@ export class CombatDesk extends DialogV2 {
 		const isOwned = (item) => item?.parent?.uuid === this.actor.uuid;
 		const rerender = () => {
 			if (!this.rendered) return;
-			this.options.window.title = deskTitle(this.actor);
+			const title = this.options.window.title = deskTitle(this.actor);
 			try {
-				this.render().catch((error) => console.error("Maelstrom | Combat desk re-render failed", error));
+				this.render({ window: { title } }).catch((error) => console.error("Maelstrom | Combat desk re-render failed", error));
 			} catch (error) {
 				console.error("Maelstrom | Combat desk re-render failed", error);
 			}
@@ -321,12 +320,12 @@ export class CombatDesk extends DialogV2 {
 		return this.actor.isOwner;
 	}
 
-	async #run(action, errorPrefix = "Combat desk action failed") {
+	async #run(action, failure) {
 		try {
 			return await action();
 		} catch (error) {
-			console.error(`Maelstrom | ${errorPrefix}`, error);
-			if (!error?.notified) ui.notifications.error(actionErrorText(error, errorPrefix));
+			console.error("Maelstrom | Combat desk action failed", error);
+			if (!error?.notified) ui.notifications.error(actionErrorText(error, failure));
 		}
 	}
 
@@ -350,7 +349,7 @@ export class CombatDesk extends DialogV2 {
 			ui.notifications.warn(game.i18n.localize("MAELSTROM.check.combatDesk.unavailable"));
 			return;
 		}
-		return this.#run(() => attack(this.actor, item), "Targeted attack failed");
+		return this.#run(() => attack(this.actor, item), game.i18n.localize("MAELSTROM.desk.attackFailed"));
 	}
 
 	/** @this {CombatDesk} */
@@ -361,7 +360,7 @@ export class CombatDesk extends DialogV2 {
 		return this.#run(() => this.actor.rollAttribute(item.system.attributes.defence, {
 			modifiers: [item.system.ds],
 			itemName: item.name
-		}), "Defence roll failed");
+		}), game.i18n.localize("MAELSTROM.desk.defenceFailed"));
 	}
 
 	/** @this {CombatDesk} */
@@ -369,13 +368,13 @@ export class CombatDesk extends DialogV2 {
 		if (!this.#canAct()) return;
 		const item = this.actor.items.get(target.dataset.itemId);
 		if (!item) return;
-		return this.#run(() => this.actor.rollItemDamage(item.name, item.system.damage), "Damage roll failed");
+		return this.#run(() => this.actor.rollItemDamage(item.name, item.system.damage), game.i18n.localize("MAELSTROM.desk.damageFailed"));
 	}
 
 	/** @this {CombatDesk} */
 	static onRollInitiative() {
 		if (!this.#canAct()) return;
-		return this.#run(() => this.actor.rollActorInitiative(), "Initiative roll failed");
+		return this.#run(() => this.actor.rollActorInitiative(), game.i18n.localize("MAELSTROM.desk.initiativeFailed"));
 	}
 
 	/** @this {CombatDesk} */
@@ -387,15 +386,7 @@ export class CombatDesk extends DialogV2 {
 	/** @this {CombatDesk} */
 	static async onBleedingDamage() {
 		if (!this.#canAct() || woundStatus(this.actor) !== "ready") return;
-		// With round automation active the tracker also ticks bleeding: confirm
-		// so the explicit tick is a deliberate extra, never an accident (plan).
-		if (autoRoundsEnabled()) {
-			const confirmed = await DialogV2.confirm({
-				window: { title: game.i18n.localize("MAELSTROM.check.bleed.warning.title") },
-				content: `<p>${escapeHTML(game.i18n.localize("MAELSTROM.check.bleed.warning.content"))}</p>`
-			});
-			if (!confirmed) return;
-		}
+		if (!await confirmManualBleed()) return;
 		return this.#runWound(() => this.actor.sufferBleedingDamage());
 	}
 
@@ -409,7 +400,7 @@ export class CombatDesk extends DialogV2 {
 			ui.notifications.warn(game.i18n.localize("MAELSTROM.check.combatDesk.unavailable"));
 			return;
 		}
-		return this.#run(() => manage(this.actor, action), `Referee action '${action}' failed`);
+		return this.#run(() => manage(this.actor, action), game.i18n.format("MAELSTROM.desk.refereeFailed", { action: game.i18n.localize(MANAGE_ACTIONS[action].label) }));
 	}
 }
 
@@ -421,11 +412,9 @@ function statusKey(status) {
 	return "MAELSTROM.wounds.journal.offline";
 }
 
-/** Localized attribute name for a condition, falling back to the raw key. */
-function attributeName(key) {
-	return ATTRIBUTES.includes(key)
-		? game.i18n.localize(`MAELSTROM.attribute.name.${key}`)
-		: key;
+function roundCount(count) {
+	return count === 1 ? game.i18n.localize("MAELSTROM.desk.rounds.one")
+		: game.i18n.format("MAELSTROM.desk.rounds.other", { count });
 }
 
 function textButton(action, icon, text, enabled, tooltip) {

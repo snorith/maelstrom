@@ -1,5 +1,5 @@
 import { CHECK_MODES } from "../data/ability-data.mjs";
-import { WEAPON_KINDS } from "../weapon-kinds.mjs";
+import { weaponKinds } from "../weapon-kinds.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
 
@@ -85,7 +85,7 @@ export class MaelstromWeaponSheet extends MaelstromItemSheetBase {
 
 	async _prepareContext(options) {
 		const context = await super._prepareContext(options);
-		context.damageTypes = { "":"Ask on attack", ...WEAPON_KINDS };
+		context.damageTypes = { "": game.i18n.localize("MAELSTROM.weaponKind.ask"), ...weaponKinds() };
 		// Localized choices for the attack/defence attribute selects
 		context.attributeChoices = Object.fromEntries(
 			ATTRIBUTES.map((key) => [key, game.i18n.localize(`MAELSTROM.attribute.name.${key}`)])

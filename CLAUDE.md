@@ -85,13 +85,17 @@ settings. `migrateWorld()` runs on `ready` (GM only).
 - **Documents**: `module/documents/actor.mjs` owns standalone rolls and the targeted
   attack entry point. `module/documents/combat.mjs` coordinates the exchange between
   actors and chat cards. `module/ability-rolls.mjs` adapts Foundry visibility modes,
-  dice fulfilment, roll presentation and macros. Keep `module/rolls.mjs` free of
+  dice fulfilment, roll presentation and macros. `module/roll-target.mjs`
+  supplies the named target terms for both sheet rolls and combat. Keep `module/rolls.mjs` free of
   Foundry imports. Its shared d100 bands drive previews and outcomes. Rolls ≥96
   fail, critically when the target is ≤90 or combat uses Domesday or Rome.
   Otherwise rolls ≤ floor(target/10) critically succeed. Named terms floor at zero.
 - **Recovery**: `module/recovery-service.mjs` owns encounter commits, round tracking
   and status notifications. `module/apps/recovery.mjs` owns the dialogs and GM
-  action registry used by the combat desk.
+  action registry used by the combat desk. `healStep` and `healDays` in
+  `module/encounter.mjs` replay stored revisions: changing their results (including
+  blank slots becoming 0) invalidates existing histories. Gate no-op healing with
+  `canHeal` instead.
 - **Sheets**: ApplicationV2 + `HandlebarsApplicationMixin` (`module/apps/`). PARTS per
   template file, `static TABS` + `_prepareTabs("primary")`, declarative `actions` map
   instead of listeners — a `data-action` in a template MUST have a matching entry in

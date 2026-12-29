@@ -1,5 +1,7 @@
 import { escapeHTML, zeroBlank } from "../display.mjs";
-import { edition, autoRoundsEnabled } from "../settings.mjs";
+import { edition } from "../settings.mjs";
+import { canHeal } from "../encounter.mjs";
+import { confirmManualBleed } from "./recovery.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
 import { CHECK_DRAG_TYPE } from "../ability-rolls.mjs";
@@ -268,7 +270,8 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		// so observers see disabled icons instead of no-op controls
 		context.canBleed =
 			this.isEditable && status === "ready" && Number.isFinite(system.wounds.bloodloss) && system.wounds.bloodloss > 0;
-		context.canHeal = this.isEditable && status === "ready" && system.hp.wounds > 0;
+		context.canHeal = this.isEditable && status === "ready"
+			&& canHeal({ wounds, encounter: system.encounter });
 		context.isUnconscious = system.isUnconscious;
 		context.isDead = system.isDead;
 	}
@@ -409,14 +412,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	/** @this {MaelstromCharacterSheet} */
 	static async onBleedingDamage() {
 		if (!this.isEditable) return;
-		if (autoRoundsEnabled()) {
-			const proceed = await foundry.applications.api.DialogV2.confirm({
-				window: { title: game.i18n.localize("MAELSTROM.check.bleed.warning.title") },
-				content: `<p>${escapeHTML(game.i18n.localize("MAELSTROM.check.bleed.warning.content"))}</p>`,
-				rejectClose: false
-			});
-			if (!proceed) return;
-		}
+		if (!await confirmManualBleed()) return;
 		return this.#runWoundAction(() => this.actor.sufferBleedingDamage());
 	}
 

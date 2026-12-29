@@ -1,15 +1,14 @@
 import { escapeHTML } from "../display.mjs";
-import { edition } from "../settings.mjs";
 import { attack } from "./combat.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { rollOutcome, normalizeTerms, stackNamedTerms, rankBonus } from "../rolls.mjs";
-import { conditionModifier } from "../combat-rules.mjs";
 import {
-	evaluateRoll, renderTermsHTML, defaultRollMode, normalizeRollMode,
+	evaluateRoll, renderTermsHTML, defaultRollMode,
 	messageModeOption, createModeMessage, rememberCharacteristicAttribute, recallCharacteristicAttribute
 } from "../ability-rolls.mjs";
+import { describeTarget } from "../roll-target.mjs";
 import { getRollModifiers } from "../apps/modifiers-dialog.mjs";
-import { INITIATIVE_FORMULA, PHYSICAL_ATTRIBUTES } from "../constants.mjs";
+import { INITIATIVE_FORMULA } from "../constants.mjs";
 
 function mergeIndexedWounds(data, current) {
 	if (!Array.isArray(current)) return data;
@@ -95,9 +94,8 @@ export class MaelstromActor extends Actor {
 	 * @param {Array<number|{label: string, value: number}>} [options.modifiers] - extra modifiers (e.g. weapon AS/DS)
 	 * @param {string} [options.itemName] - names the roll after an item (weapon)
 	 * @param {boolean} [options.quick] - skip the dialog: no situational modifier, default visibility
-	 * @param {string} [options.rollMode] - visibility override for quick rolls
 	 */
-	async rollAttribute(attributeName, { modifiers = [], itemName = "", quick = false, rollMode } = {}) {
+	async rollAttribute(attributeName, { modifiers = [], itemName = "", quick = false } = {}) {
 		const item = itemName?.trim() ?? "";
 		const attributeLabel = (key) => game.i18n.localize("MAELSTROM.attribute.detail." + key);
 		return this.#rollTarget({
@@ -106,7 +104,7 @@ export class MaelstromActor extends Actor {
 			title: (key) => item
 				? game.i18n.format("MAELSTROM.roll.outcome.attribute.with.item", { attribute: attributeLabel(key), item })
 				: game.i18n.format("MAELSTROM.roll.outcome.attribute.without.item", { attribute: attributeLabel(key) }),
-			quick, rollMode
+			quick
 		});
 	}
 
@@ -137,7 +135,7 @@ export class MaelstromActor extends Actor {
 			return this.#rollFormula({ title: name, formula: check.formula, quick });
 		}
 		if (check.mode !== "attribute" || !check.attribute) {
-			ui.notifications.warn(game.i18n.format("MAELSTROM.check.ability.notRollable", { name }));
+			ui.notifications.warn(game.i18n.format("MAELSTROM.check.ability.notRollable", { name: escapeHTML(name) }));
 			return;
 		}
 		const { rank, perRank, bonus } = rankBonus(item.system.rank, check.rankBonus);
@@ -160,14 +158,14 @@ export class MaelstromActor extends Actor {
 	 *
 	 * @param {string} slot - "characteristic1" … "characteristic3"
 	 */
-	async rollCharacteristic(slot, { quick = false, attribute } = {}) {
+	async rollCharacteristic(slot, { quick = false } = {}) {
 		if (this.type !== "character" || !this.#requireOwner()) return;
 		const name = /^characteristic[1-3]$/.test(slot) ? this.system.characteristics[slot]?.trim() : "";
 		if (!name) {
 			ui.notifications.warn(game.i18n.localize("MAELSTROM.check.characteristic.missing"));
 			return;
 		}
-		const remembered = attribute ?? recallCharacteristicAttribute(this.uuid, slot);
+		const remembered = recallCharacteristicAttribute(this.uuid, slot);
 		const valid = ATTRIBUTES.includes(remembered);
 		return this.#rollTarget({
 			attributeName: valid ? remembered : "will",
@@ -188,38 +186,20 @@ export class MaelstromActor extends Actor {
 		return false;
 	}
 
-	/** Named terms for an attribute roll, before any situational modifier. */
-	#describeTarget(attributeName, extra = []) {
-		const base = {
-			label: game.i18n.localize("MAELSTROM.attribute.name." + attributeName),
-			value: this.system.attributes[attributeName].current
-		};
-		const modifiers = [];
-		// Armour penalty applies to physical attribute rolls only
-		if (PHYSICAL_ATTRIBUTES.includes(attributeName)) {
-			modifiers.push({ label: game.i18n.localize("MAELSTROM.check.term.armour"), value: this.system.armour.penalty });
-		}
-		modifiers.push({
-			label: game.i18n.localize("MAELSTROM.check.term.conditions"),
-			value: conditionModifier(this.system.encounter, attributeName, edition())
-		});
-		return { base, modifiers: normalizeTerms([...modifiers, ...extra]) };
-	}
-
-	async #rollTarget({ attributeName, extra = [], title, quick = false, rollMode, attributeChoices, onAttribute }) {
+	async #rollTarget({ attributeName, extra = [], title, quick = false, attributeChoices, onAttribute }) {
 		if (this.type !== "character") return;
 		if (!this.system.attributes[attributeName]) {
 			console.error("Maelstrom | Unknown attribute \"" + attributeName + "\"");
 			return;
 		}
 
-		let mode = rollMode ? normalizeRollMode(rollMode) : defaultRollMode();
+		let mode = defaultRollMode();
 		let situation = null;
 		let attribute = attributeName;
 		if (!quick) {
 			const dialog = await getRollModifiers(0, {
 				title: title(attributeName),
-				describe: (key) => this.#describeTarget(ATTRIBUTES.includes(key) ? key : attributeName, extra),
+				describe: (key) => describeTarget(this, ATTRIBUTES.includes(key) ? key : attributeName, extra),
 				attributeChoices, attribute: attributeName, rollMode: mode
 			});
 			if (dialog.cancelled) return;
@@ -229,7 +209,7 @@ export class MaelstromActor extends Actor {
 		}
 		onAttribute?.(attribute);
 
-		const { base, modifiers } = this.#describeTarget(attribute, extra);
+		const { base, modifiers } = describeTarget(this, attribute, extra);
 		const stacked = stackNamedTerms(base, situation ? [...modifiers, situation] : modifiers);
 		const roll = await evaluateRoll(new Roll("1d100"), mode);
 		const outcome = rollOutcome(roll.total, stacked.total);
@@ -254,7 +234,7 @@ export class MaelstromActor extends Actor {
 	async #rollFormula({ title, formula, quick }) {
 		formula = formula?.trim() ?? "";
 		if (!formula) {
-			ui.notifications.warn(game.i18n.format("MAELSTROM.check.formula.missing", { name: title }));
+			ui.notifications.warn(game.i18n.format("MAELSTROM.check.formula.missing", { name: escapeHTML(title) }));
 			return;
 		}
 		let mode = defaultRollMode();
@@ -274,7 +254,7 @@ export class MaelstromActor extends Actor {
 				messageModeOption(mode)
 			);
 		} catch (err) {
-			ui.notifications.error(game.i18n.format("MAELSTROM.check.formula.invalid", { formula }));
+			ui.notifications.error(game.i18n.format("MAELSTROM.check.formula.invalid", { formula: escapeHTML(formula) }));
 		}
 	}
 

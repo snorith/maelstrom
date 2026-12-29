@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
+import { i18n, labels } from "./helpers/i18n.mjs";
 import { test } from "node:test";
 import { attack, renderExchange, postRoll } from "../module/documents/combat.mjs";
 import { WoundOperationError } from "../module/wound-operations.mjs";
@@ -23,8 +23,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	const gm={id:"gm",isGM:true},player={id:"player"},foe={id:"foe"};
 	const messages=new Map(),warnings=[],dialogs=[],prompts=[],dice=[40,80,12];
 	const userSettings={characterSheet:1,messageMode:"public"};
-	const labels=JSON.parse(readFileSync(new URL("../lang/en.json",import.meta.url)));
-	globalThis.game={i18n:{localize:key=>labels[key],has:key=>key in labels},messages,release:{generation:14},user:player,users:{activeGM:gm},socket:{connected:true},
+	globalThis.game={i18n,messages,release:{generation:14},user:player,users:{activeGM:gm},socket:{connected:true},
 		settings:{get:(_,key)=>userSettings[key]}};
 	globalThis.foundry={utils:{escapeHTML:s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;")},applications:{api:{DialogV2:{wait:options=>{
 		prompts.push(options);
@@ -79,7 +78,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	await defend.click();
 	assert.match(warnings.pop(),/first defence/);
 	let second=messages.get("m1");
-	assert.match(second.flavor,/Result · hit/);
+	assert.match(second.flavor,/Result · Hit</);
 	assert.match(second.flavor, /Defence against Tom &amp; Jerry &lt;Jr>/);
 	assert.equal(button(second),undefined);
 	game.user=gm;
@@ -128,7 +127,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	}
 	target.applyWoundOperation=write;
 	const note={dataset:{maxlength:"240"}};
-	prompts.at(-1).render(null,{element:{querySelectorAll:selector=>selector==="input[data-maxlength]"?[note]:[]}});
+	prompts.at(-1).render(null,{element:{querySelector:()=>({addEventListener(){}}),querySelectorAll:selector=>selector==="input[data-maxlength]"?[note]:[]}});
 	assert.equal(note.maxLength,240);
 	assert.match(prompts.at(-1).content,/name="note" data-maxlength="240"/);
 	await button(second).click();

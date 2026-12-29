@@ -173,6 +173,11 @@ test("registerAbilityRolls registers the setting and a hotbar hook that claims o
 	assert.deepEqual(registered, [["maelstrom", "rollPresets", rules.DEFAULT_PRESET_TEXT]]);
 	assert.equal(hook({}, { type: "Macro", uuid: "Macro.x" }, 1), undefined);
 	assert.equal(hook({}, { type: "Item", uuid: "Actor.a.Item.b" }, 1), undefined); // unresolvable: core decides
+	globalThis.fromUuidSync = (_, { strict = true } = {}) => { // core throws for items inside compendium actors
+		if (strict) throw new Error("cannot be retrieved synchronously");
+		return null;
+	};
+	assert.equal(hook({}, { type: "Item", uuid: "Compendium.world.pack.Actor.a.Item.b" }, 1), undefined);
 	globalThis.fromUuidSync = () => ({ type: "weapon", parent: { documentName: "Actor" } });
 	assert.equal(hook({}, { type: "Item", uuid: "Actor.a.Item.b" }, 1), undefined);
 	globalThis.fromUuidSync = () => ({ type: "ability", id: "b", parent: { documentName: "Actor", uuid: "Actor.a" } });
@@ -181,6 +186,7 @@ test("registerAbilityRolls registers the setting and a hotbar hook that claims o
 	game.macros = { find: () => null };
 	game.user = { assignHotbarMacro: async (macro, slot) => assigned.push([macro.id, slot]) };
 	globalThis.fromUuid = async () => ({ documentName: "Actor", name: "A", items: new Map([["b", { name: "Lore" }]]), system: {} });
+	assert.equal(hook({ locked: true }, { type: "Item", uuid: "Actor.a.Item.b" }, 1), undefined);
 	assert.equal(hook({}, { type: "Item", uuid: "Actor.a.Item.b" }, 1), false);
 	assert.equal(hook({}, { type: adapter.CHECK_DRAG_TYPE, kind: "attribute", uuid: "Actor.a", key: "will" }, 1), false);
 	await new Promise((r) => setImmediate(r));
@@ -272,7 +278,8 @@ test("attribute roll: quick, named terms, armour, conditions, visibility, chat c
 
 	// Non-physical attribute ignores armour; each visibility mode reaches toMessage.
 	for (const mode of ["public", "gm", "blind", "self"]) {
-		await actor.rollAttribute("knowledge", { quick: true, rollMode: mode });
+		settings["core.messageMode"] = mode;
+		await actor.rollAttribute("knowledge", { quick: true });
 		assert.deepEqual(messages.at(-1).options, { messageMode: mode });
 	}
 	// Armour is physical-only; the "all" condition still applies.
@@ -344,9 +351,10 @@ test("ability formula: rolled as written with visibility, invalid formula warns"
 	assert.deepEqual(messages[0].options, { messageMode: "self" });
 	assert.equal(rolled[0], "1d6 + 2");
 
-	addAbility(actor, "f2", { check: { mode: "formula", formula: "BAD" } });
+	addAbility(actor, "f2", { check: { mode: "formula", formula: "BAD<b>" } });
 	await actor.rollAbility("f2", { quick: true });
 	assert.equal(errors.length, 1);
+	assert.match(errors[0], /BAD&lt;b&gt;/);
 	assert.equal(messages.length, 1);
 
 	addAbility(actor, "f3", { check: { mode: "formula", formula: "  " } });
