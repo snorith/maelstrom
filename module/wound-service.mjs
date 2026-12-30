@@ -1,5 +1,5 @@
 import { SYSTEM_ID } from "./constants.mjs";
-import { validateWoundOperation, WoundOperationError } from "./wound-operations.mjs";
+import { validateWoundOperation, sameValue, WoundOperationError } from "./wound-operations.mjs";
 import { woundRequestId } from "./wound-ids.mjs";
 import { commitWoundRequest, planRepair, legacyTokenWoundOverrides, repairEpoch, journalEntry } from "./wound-journal.mjs";
 import { createWoundRevision, readWoundBaseline } from "./wound-database.mjs";
@@ -74,8 +74,7 @@ async function readJournal(actor) {
 async function commitAttempt(actor, request, epoch, signal) {
 	let cancelled = false;
 	function checkConnection() {
-		if (cancelled || signal.aborted || !game.socket.connected || !game.user.isGM
-			|| game.users.activeGM?.id !== game.user.id) throw codeError("retryableWrite");
+		if (cancelled || signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("retryableWrite");
 	}
 	checkConnection();
 	const deadline = Promise.withResolvers();
@@ -127,10 +126,7 @@ export async function untilDisconnect(task) {
 	const lost = Promise.withResolvers();
 	const cancel = () => lost.reject(codeError("connectionLost"));
 	signal.addEventListener("abort", cancel, { once: true });
-	const check = () => {
-		if (signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("connectionLost");
-	};
-	try { return await Promise.race([task(check), lost.promise]); }
+	try { return await Promise.race([task(signal), lost.promise]); }
 	finally { signal.removeEventListener("abort", cancel); }
 }
 
@@ -145,6 +141,14 @@ function journalRecords(actor) {
 export function woundRepairPlan(actor) {
 	const { owned, inherited } = journalRecords(actor);
 	return planRepair(owned, inherited, actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
+}
+
+/** Core also returns normally when a hook refuses or alters an update. A token must hold its own numbers. */
+function isRepairStored(actor, epoch, state) {
+	const own = legacyTokenWoundOverrides(actor), stored = actor.system._source.wounds;
+	return epochOf(actor) === epoch && (!own || (own.wounds && own.bloodloss))
+		&& sameValue(stored.bloodloss, state.bloodloss)
+		&& state.wounds.every((value, slot) => sameValue(value, stored.wounds[slot]));
 }
 
 /**
@@ -163,7 +167,7 @@ async function startTokenHistory(actor, { bloodloss }) {
  * still invalid, and running the repair again gives the same result.
  */
 export function repairWoundJournal(actor) {
-	return enqueue(actor, () => untilDisconnect(async (check) => {
+	return enqueue(actor, () => untilDisconnect(async (signal) => {
 		if (!isActiveGM() || !game.socket.connected) throw codeError("unavailable");
 		if (woundStatus(actor) !== "invalidJournal") return false;
 		if (actor.parent?.baseActor?.system.woundJournalError) throw codeError("repairBase");
@@ -176,13 +180,9 @@ export function repairWoundJournal(actor) {
 				"system.wounds.wounds": state.wounds, "system.wounds.bloodloss": state.bloodloss,
 				[`flags.${SYSTEM_ID}.woundEpoch`]: epoch
 			}, { maelstromRepair: true, diff: false });
-			// Core also returns normally when a hook refuses or alters the update.
-			const own = legacyTokenWoundOverrides(actor), stored = actor.system._source.wounds;
-			if (epochOf(actor) !== epoch || (own && !(own.wounds && own.bloodloss))
-				|| (stored.bloodloss ?? 0) !== (state.bloodloss ?? 0)
-				|| state.wounds.some((value, slot) => (value ?? 0) !== (stored.wounds[slot] ?? 0))) throw codeError("repairNotStored");
+			if (!isRepairStored(actor, epoch, state)) throw codeError("repairNotStored");
 		}
-		check();
+		if (signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("connectionLost");
 		await actor.deleteEmbeddedDocuments("Item", records.map((item) => item._id), { maelstromRepair: true });
 		changed(actor);
 		if (actor.system.woundJournalError) throw codeError("invalidJournal");

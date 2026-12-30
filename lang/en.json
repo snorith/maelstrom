@@ -16,7 +16,7 @@
   "MAELSTROM.sheet.biography.keepBoth": "Keep both",
   "MAELSTROM.sheet.biography.useMine": "Use mine",
   "MAELSTROM.sheet.biography.failedClosed": "The biography could not be saved, and its editor has closed. Your text is in the browser console (F12). Copy it from there before reloading.",
-  "MAELSTROM.sheet.biography.failed": "The biography could not be saved. Open the editor again before closing the sheet: your text is still there. Change it and save again.",
+  "MAELSTROM.sheet.biography.failed": "The biography could not be saved. Open the editor again before closing the sheet: your text is still there. Then save again.",
   "MAELSTROM.manage.repair": "Repair history",
   "MAELSTROM.combat.injuryUnchanged": "Nothing changed, so nothing was saved.",
   "MAELSTROM.combat.roundStateChanged": "Wounds or conditions changed before the round could be recorded.",

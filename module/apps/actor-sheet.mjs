@@ -165,7 +165,10 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		}, { capture: true });
 		// Draw the biography that was skipped while it was open.
 		this.element.addEventListener("close", ({ target }) => {
-			if (target.matches?.("prose-mirror")) Promise.resolve(this.#biography.saving)
+			if (!target.matches?.("prose-mirror")) return;
+			// Core reports no change when text whose save failed is saved again as it was.
+			if (this.#biography.unsent && !this.#biography.saving) this.#saveBiography(target.value);
+			Promise.resolve(this.#biography.saving)
 				.then(() => this.render({ parts: ["description"] }), () => {});
 		});
 	}
@@ -191,9 +194,10 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 			// An editor opened again meanwhile holds this text, so it is not someone else's change.
 			biography.drawn = this.actor.system.biography;
 		};
-		const saving = this.#lastBiographySave = biography.saving = save().finally(() => {
+		const saving = save().finally(() => {
 			if (biography.saving === saving) biography.saving = null;
 		});
+		this.#lastBiographySave = biography.saving = saving;
 		saving.catch((error) => {
 			biography.unsent = true;
 			// The editor that held the text is gone once the sheet has closed.

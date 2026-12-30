@@ -90,8 +90,9 @@ function inheritedHead(heads, scope, overrides) {
 	let leaves = leavesOf(candidates);
 	if (leaves.length > 1) {
 		// An actor exported from a token carries both streams; the token's is current.
-		const tokens = new Set(leaves.filter((head) => !head.scope.startsWith("Actor.")).map((head) => scopeActorId(head.scope)));
-		leaves = leaves.filter((head) => !head.scope.startsWith("Actor.") || !tokens.has(scopeActorId(head.scope)));
+		const fromToken = (head) => !head.scope.startsWith("Actor.");
+		const tokens = new Set(leaves.filter(fromToken).map((head) => scopeActorId(head.scope)));
+		leaves = leaves.filter((head) => fromToken(head) || !tokens.has(scopeActorId(head.scope)));
 	}
 	if (leaves.length > 1 || (candidates.length && !leaves.length)) fail();
 	return leaves[0];
@@ -101,7 +102,7 @@ function inheritedHead(heads, scope, overrides) {
 export function readWoundJournal(items, scope, baseline, overrides) {
 	const streams = new Map();
 	for (const item of items) {
-		const entry = item.flags?.maelstrom?.[JOURNAL_FLAG];
+		const entry = journalEntry(item);
 		if (!entry) continue;
 		if (entry.version !== 1 || typeof entry.scope !== "string" || !entry.scope
 			|| !Number.isSafeInteger(entry.revision) || entry.revision < 1

@@ -138,3 +138,9 @@ is not sent automatically: that is the existing, tested behaviour.
 Four small findings. Fixed: a biography save pending across a close and reopen was overwritten; repair now
 compares the stored numbers, not only its marker; a failed save on close has its own message. The fourth
 only widens the accepted export limit in round 2, which is updated.
+
+## Final check and second cleanup pass
+Fixed: saving failed biography text again unchanged did nothing. Added a test for a save whose reply is lost.
+Cleanup applied: shared blank-equals-zero comparison and active-GM check, one predicate for a stored repair,
+and no GM rule inside `untilDisconnect`. Skipped as not worth the change: an early exit in the Limited
+view's context, moving the epoch helpers and the repair-button rule, and tidying older call sites.
