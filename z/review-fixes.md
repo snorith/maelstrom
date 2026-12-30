@@ -1,0 +1,126 @@
+Status: plan · rev 2 (reviewed, implementing)
+
+# Whole-repo review fixes (v1.1.0)
+
+Three independent reviews of develop at 2e7ab6f. Every claim was checked against this code and the
+installed 14.365 and 13.351 source. Item numbers are used in commits and tests.
+
+## Release
+R1. Published v1.0.0 cannot load (circular import, fixed on develop). Bump system.json, package.json
+    and the src/system.json tombstone to 1.1.0, including the tombstone download URL, which would
+    otherwise send legacy v13+ clients to the broken zip. README changelog.
+R2. Release workflow: import the entry module under stubs before zipping, check tombstone version and
+    download against the tag, pin both actions to commit SHAs.
+R3. HUMAN GATE, not done in this change: live smoke test, tag v1.1.0, verify the public manifest, and
+    only THEN merge to main. Main serves the legacy update channel, so merging first would point old
+    installs at a release that does not exist yet.
+
+## Wound history
+W1. Choosing the inherited stream. Own scope always wins. For a token: ignore streams found only in
+    its delta that belong to a different actor id (Represented Actor changed); then the single leaf
+    among delta-only streams; then the base actor's own stream; then the general rule. General rule:
+    single leaf, after dropping a world-actor leaf when a token stream of the same actor id is
+    present (an exported token). Anything still ambiguous fails closed. Token base scopes are always
+    supplied, not only when numeric overrides exist. Stored records do not change.
+W2. Creating a journal-flagged item outside createWoundRevision is refused in _preCreate. The active
+    GM also removes a journal record whose creating user (server-supplied) is not a GM. Honest-client
+    enforcement: a modified client can still write; the GM backstop limits it.
+W3. GM-only "Repair history" desk action, shown only for invalidJournal: confirm, delete the actor's
+    journal items, and store the last verifiable numbers as the new baseline. Conditions, bandage,
+    stun and undo history are lost and the dialog says so.
+W4. Compendium actors: new "unsupportedActor" status disables wound controls with an explanation;
+    submit refuses before saving; saved requests for them are dropped on load.
+W5. Persist the cleared blockedError before resending.
+W6. Token HUD edits of hp are refused with a notice (modifyTokenAttribute).
+W7. Character migration: primitive wounds/initiative skip their own branch only; languages:null
+    adopts the "languages:" data; wound array initial becomes a function.
+
+## Rounds and combat
+C1. Track the last observed round per combat from the in-memory round, on updateCombat and on
+    combatant create/update/delete, seeded at ready. Deleting the last combatant on its turn rolls
+    the round over in memory with no updateCombat, so combat.previous misses it.
+C2. Compute each actor's before/after at the boundary. Queued jobs chain onto an unfinished earlier
+    job for the same actor. If the actor's state differs when the job runs, warn and do not write;
+    the GM uses Round.
+C3. GM handover mid-pass: one warning naming the unprocessed actors.
+C4. Round button: only for a combatant; uses a combat containing the actor, asks when several do.
+C5. Counterattack: recheck the parent receipt immediately before the commit. The two actors have
+    separate journals, so an undo landing after that check is not blocked; recheck after the commit
+    and warn the GM to undo the counter too.
+C6. Validate the attack card outcome in binding(). Show the zero-floor note on combat cards.
+C7. Injury saved without changes writes nothing, so Undo and Correction stay available.
+
+## Sheets and desk
+S1. Desk closes, and never renders content, once the viewer is not an owner. Also listens to the base
+    actor (core emits no updateActor for an unlinked token when its base changes) and to user updates.
+S2. Limited viewers get portrait and name only; a live downgrade removes the other parts.
+S3. Unsaved text survives a redraw: typed-but-uncommitted inputs and textareas are captured in
+    _preSyncPartState, restored with their selection in _syncPartState, and submitted on focusout if
+    the browser fires no change. A part with an open ProseMirror editor is not redrawn until it closes.
+S4. Wound inputs with validity.badInput are neither drafted nor submitted; warn and keep the draft's
+    original expected value.
+S5. Observers see no roll, create or delete controls that do nothing.
+
+## Not changed, needs a decision
+- Public defence cards show NPC target numbers (SPEC 1.3 asks for named terms).
+- Unlinked player tokens are Foundry's default. README explains linking player characters.
+
+## Verification
+A regression test per behavioural item, shown to fail on develop where practical. Full suite on
+14.365 and 13.351, syntax, language/action audit. Live multiplayer QA stays a human gate.
+
+## Rev 2 amendments
+These override the items above. Sources: Sonnet plan review (P1-P8) and the advisor model (A).
+- W1 (A, P): the actor's own stream always wins before any filtering. Former-actor streams are dropped
+  before parents and leaves are computed. All streams are still validated, so corruption fails closed.
+- W2 (A, P3): core copies the operation before _preCreate, so our own creates are recognised by record
+  ID and request ID. The GM backstop runs in the actor's queue and removes only the newest revision of a
+  stream. If something was already stacked on it, the GM is warned and corrects the
+  wounds with the normal controls; Repair is only for a history that cannot be read.
+- W3 (A, P2): active GM only, in the actor's queue. Step 1 writes the recovered numbers and a new
+  flags.maelstrom.woundEpoch. Step 2 deletes the records. A crash between them leaves the journal invalid
+  and repair can simply be run again. Requests carry the epoch they were made under; a mismatch is rejected
+  as historyReset and never applied, so a lost-acknowledgement bleed cannot be charged twice. On a token
+  only records owned by its delta are deleted (deleting inherited ones leaves tombstones and a gap); a
+  broken base must be repaired first. Residual: a create already in flight can still land afterwards. A
+  gap fails closed and can be repaired again.
+- C1 (P1, adapted): track the in-memory round, observed in a microtask after combatant hooks because core
+  rolls over after them. A lower round without a round change in the update is core re-reading its source
+  and is ignored. On reload with an unsaved rollover, warn instead of guessing. Tracking only the persisted
+  round, as P1 proposed, would report a false jump when Next Round follows a rollover.
+- C2 (P4): a chained job starts from the earlier job's computed result. Processed events are checked first.
+  One unreadable actor does not stop the others.
+- S1 (P7): also close when the token is reassigned, relinked or deleted, or its scene is deleted.
+- S2 (A, P8): losing all visibility closes the sheet. This is presentation only; core still sends the data.
+- S3 (P5): restore selections only on text inputs and textareas. Redraw a skipped part on the editor's close.
+- S4 (P6): bad input marks the draft invalid instead of leaving the older one submittable.
+
+## Implementation review, round 1
+Sheets and release (Sonnet): six findings, all fixed. The serious one was that a biography editor kept
+open across redraws submitted its older text with any other field.
+History, repair and rounds (Opus): five findings.
+1. Fixed. A repaired token could inherit the base's wounds and conditions, because core drops values equal
+   to the merged source. Numbers are written with diff:false, a repaired token no longer inherits, and
+   nothing is deleted until the token's own data holds the numbers.
+2. Fixed. Repair no longer falls back to a former actor's stream.
+3. Declined. After an unsaved rollover is re-read, the stored round goes 3, 4, 5: two boundaries, two ticks.
+4. Fixed. Receipts are checked before the epoch.
+5. Plan corrected (W2 above).
+Residual: a token repaired and then given a different Represented Actor that has no wound history shows
+the repaired numbers, as any stored token override does.
+
+## Cleanup and implementation review, round 2
+Four cleanup lenses (Sonnet): shared helpers and one history replay per round instead of two. Skipped as
+not worth the change: a shared state comparison, a source-item helper, a flag for the repair action.
+Repair and rounds (Opus, on both cores' real client classes): four findings, all fixed.
+1. A reply lost with the connection blocked the actor's queue until reload.
+2. An actor made from a repaired, unedited token took the base actor's wounds.
+3. Repairing a reassigned token deleted the former actor's readable history.
+4. Repairing a base actor retired its tokens' waiting requests.
+Rounds: no defects. 218,638 reads against the old reader: no differences outside the intended cases.
+Sheet and desk (Opus, real sheet and core in a browser, both versions): six findings, all fixed.
+1. A redraw submitted a half-typed wound. 2. A biography saved during a redraw was lost.
+3. An open editor overwrote a newer biography. 4. Reopening the editor before the save returned lost it.
+5. v13's ownership dialog did not close the desk. 6. Text sent late carried the whole stale form.
+Residual: in ordinary fields the last save wins, without a warning. An actor exported from a token that was
+reassigned while holding two histories is unreadable until repaired.

@@ -214,8 +214,8 @@ DEFERRED until Stephen's Foundry smoke test passes (the whole point of staging):
 Fresh installs are already possible via
 `https://github.com/snorith/maelstrom/releases/latest/download/system.json`.
 NOTE: the v1.0.0 release zip contains the circular-import load crash — release
-v1.0.1 (load fix + best-practices pass, see BEST-PRACTICES-GAP-PLAN.md) once the
-smoke test passes; do not flip the channel onto 1.0.0.
+v1.1.0 (load fix, combat integration and `z/review-fixes.md`) once the
+smoke test passes, check its public manifest, and only then merge to `main`; do not flip the channel onto 1.0.0.
 
 ## Implementation complete — remaining HUMAN tasks (Stephen)
 

@@ -118,3 +118,8 @@ Derived-data preparation caches the validated projection only while the complete
 journal contents, actor scope, numeric baseline and token overrides are unchanged.
 This avoids repeated replay/hash work without missing same-ID corruption. Full
 content comparison remains linear; server reads for commits never use this cache.
+
+## v1.1.0 additions
+
+Inherited-stream selection, repair, request epochs and record-creation guards are described in
+README_DEV.md. Stored records and replay are unchanged. See `z/review-fixes.md` for the reasoning.

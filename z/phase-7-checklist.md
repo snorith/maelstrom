@@ -115,3 +115,17 @@ have both; v14 alone covers most risk.
 - Test round automation off and on, duplicate linked tokens, manual bleed confirmation, jump, rewind, GM handover and missed-round recovery. Check one and two-round bandaging.
 - Try Roman rank, custom formula, free-text characteristic, hotbar drag, deleted item and Shift-click. Compare target preview with the chat breakdown.
 - Enter a decimal or clear a number in Downtime and Injury, by click and by Enter. The dialog must stay open with its values. Rename a character with the desk open. Close the desk and reopen it at once. Drop a roll on a locked hotbar.
+
+## v1.1.0 review fixes (Foundry 13 and 14)
+
+- Install from the release zip, not a checkout, and confirm a world loads.
+- Copy a wounded unlinked token after also wounding its base actor. Both must stay editable. Change a wounded token's Represented Actor: it must show the new actor's wounds and keep its other overrides.
+- With auto rounds on, delete the last combatant on its own turn, then advance. Each round must tick once. Advance several rounds quickly. Reload just after such a deletion and expect a review warning.
+- Type in Notes, Injuries and an open Biography editor while another user changes wounds and while the GM reconnects. No text may be lost.
+- Open a sheet and desk as owner, then have the GM lower permission to Observer, Limited and None. Repeat for an unlinked token through its base actor.
+- Type a two-digit wound slowly while another user changes the character. Only the full number may be sent.
+- Edit a biography while another user saves it, then save. Try both answers. Reopen the editor at once after saving.
+- Disconnect the network during a repair, reconnect, repair again and edit a wound.
+- Edit HP in the token HUD. Type `1e` in a wound field. Open a compendium character. Each must explain itself and write nothing.
+- Corrupt a journal in a disposable world, then use Repair history on a linked actor and an unlinked token. Confirm a pending request from another browser is rejected afterwards.
+- Undo an attack while its counterattack is being resolved.

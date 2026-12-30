@@ -118,6 +118,14 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
       and pause automatic retry. Check / retry preserves the original request ID;
       ambiguous requests cannot be discarded. Confirmed results survive local
       storage-cleanup failure, with a warning
+- [ ] The token HUD cannot change HP, which is derived. The attempt is refused with an explanation.
+- [ ] Character sheet: Limited viewers see portrait and name only. Observers see the sheet with
+      no roll, add or delete controls. The Combat Desk closes when its viewer stops being an owner.
+- [ ] A biography is saved only from its editor. If someone else saved it meanwhile, the user chooses to
+      keep both versions or replace theirs. In other fields the last save wins.
+- [ ] A redraw never discards typed text. A wound entry that is not a number is never submitted.
+- [ ] A token given another Represented Actor uses that actor's wounds. A copied token keeps its own.
+- [ ] A GM can repair an unreadable wound history, keeping its last readable wounds.
 - [ ] First journal edit snapshots legacy wounds. Thereafter derived wounds and HP
       read journal state; numeric source fields stay as baseline. Direct numeric
       updates are rejected once journal-backed. Unrelated updates retain semantics.
@@ -259,4 +267,4 @@ Accept any mix of:
 
 The [combat plan](combat-plan.md) defines the matrix and referee choices. The [wound contract](wound-review.md) governs encounter operations, including replay and healing. Weapon damage type (`kind`) is optional. Ability checks default to none and preserve rank text. Shift-click bypasses the modifier dialog when a target is known. Dragged checks use actor UUIDs and owner checks.
 
-The compact character view reuses the existing actor. Stun counts remaining round boundaries. A newly inflicted one-round stun counts the partial current round plus the next. Stored injury modifiers affect roll targets only. GM conditions can force unconsciousness or death. The active GM can opt into automatic completed-round processing. Manual healing and bleeding remain explicit interventions.
+The compact character view reuses the existing actor. Stun counts remaining round boundaries. A newly inflicted one-round stun counts the partial current round plus the next. Stored injury modifiers affect roll targets only. GM conditions can force unconsciousness or death. The active GM can opt into automatic completed-round processing. A round applies only to the state at its boundary; if that has changed, the GM is told and nothing is written. The manual Round action needs a character in the encounter. A counterattack cannot be recorded after its parent attack is undone. Manual healing and bleeding remain explicit interventions.

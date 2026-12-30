@@ -45,7 +45,8 @@ Back up the world, close every client and restart Foundry before upgrading. Keep
 1. Choose the edition in system settings. Set the weapon damage type or choose it when attacking. The **Combat Desk** button beside the character name opens a compact view for PCs and NPCs.
 2. Target one token, then open the **Combat Desk** and click the crosshairs beside a weapon. Enter tactical adjustments including split defence, shield use and edition-specific options. Public rolls let the target owner defend from chat. A GM can defend for a private exchange. Self rolls are practice.
 3. The defender chooses a weapon or shield. The GM uses **Resolve attack** on the reply, checks both rolls, rolls any special result and reviews the damage formula and armour. If an earlier hit changed the defence, choose **Replace stale defence**, roll for the defender and resolve the new reply. A changed attack still requires a new attack roll. Refer to the indicated PDF page for the exact injury or fumble. Record additional effects in the confirmation or under **Injury**. Check the net wound, bleeding rate and stun duration before committing.
-4. Enable **Automatic combat rounds** to process bleeding, bandaging, stun and other timed conditions. This is off by default. The active GM applies one tick at the end of each round. On jumps or failed writes, check **History** before using **Round** to process a missed round. The ordinary bleeding button always adds an extra tick.
+   Link the tokens of player characters (**Prototype Token > Link Actor Data**). Foundry leaves new tokens unlinked, and an unlinked token keeps its own wounds, separate from the character sheet.
+4. Enable **Automatic combat rounds** to process bleeding, bandaging, stun and other timed conditions. This is off by default. The active GM applies one tick at the end of each round. On jumps or failed writes, check **History** before using **Round** to process a missed round. **Round** works only for a character in the encounter. If wounds change before a round is recorded, the round is reported and not applied. The ordinary bleeding button always adds an extra tick.
 5. **Bandage** stops one bleed after one trained round or two untrained rounds. Apply the Rome untrained save manually. Blood loss accrues before the bandage finishes. **Downtime** previews whole healing periods. Carry leftover days forward manually. **Injury** can exclude a wound from both manual healing and downtime, add a roll modifier or remove a treated condition. Zero duration lasts until treated.
 6. **Undo** compensates the latest successful local change. To replace damage, use **Correction** immediately after undo, while the original chat message and weapon still exist. An ordinary second click cannot apply the same hit. When all ten slots are occupied, record the extra injury and reconcile the total manually.
 
@@ -80,6 +81,22 @@ system directory.
 * suggestions from [Numenera-FoundryVTT](https://github.com/SolarBear/Numenera-FoundryVTT) by SolarBear
 
 ## Changelog
+
+#### v1.1.0 - 2026
+Replaces v1.0.0, which could not load.
+##### Added
+* Targeted attacks and defences from chat, the Combat Desk, optional round tracking, injuries,
+  bandaging, downtime, undo and correction
+* **Repair history** on the Combat Desk, for a character whose wound history cannot be read
+##### Fixed
+* v1.0.0 stopped with an error while loading
+* A copied wounded token could lock its wounds, and a token given another actor kept the old wounds
+* Automatic rounds missed a round when the last combatant was removed on its own turn
+* Text being typed on a sheet was lost when wounds or the GM connection changed, and a half-typed
+  wound could be submitted
+* Two people editing a biography overwrote each other silently. The second to save is now asked
+* Players with Limited permission see only the portrait and name on the sheet
+* Editing hit points from the token HUD was silently ignored. It now explains where to change them
 
 #### v1.0.0 - 2026
 ##### Modified
