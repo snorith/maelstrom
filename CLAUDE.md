@@ -82,10 +82,20 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   requests with unchanged IDs. Old unpublished lease data is inert; deployment must
   close old clients and restart once. README_DEV.md describes the legacy-pending
   exception, raw-source/export compatibility, and privileged API bypass boundary.
-- **Documents**: `module/documents/actor.mjs` owns the roll flows; the pure rules
-  (d100 outcome banding, modifier stacking with floor-at-0) are in `module/rolls.mjs`
-  with no Foundry imports — keep them pure, they're node-testable. Roll banding:
-  ≥96 fails (critical fail only if target ≤90); ≤ floor(target/10) crits.
+- **Documents**: `module/documents/actor.mjs` owns standalone rolls and the targeted
+  attack entry point. `module/documents/combat.mjs` coordinates the exchange between
+  actors and chat cards. `module/ability-rolls.mjs` adapts Foundry visibility modes,
+  dice fulfilment, roll presentation and macros. `module/roll-target.mjs`
+  supplies the named target terms for both sheet rolls and combat. Keep `module/rolls.mjs` free of
+  Foundry imports. Its shared d100 bands drive previews and outcomes. Rolls ≥96
+  fail, critically when the target is ≤90 or combat uses Domesday or Rome.
+  Otherwise rolls ≤ floor(target/10) critically succeed. Named terms floor at zero.
+- **Recovery**: `module/recovery-service.mjs` owns encounter commits, round tracking
+  and status notifications. `module/apps/recovery.mjs` owns the dialogs and GM
+  action registry used by the combat desk. `healStep` and `healDays` in
+  `module/encounter.mjs` replay stored revisions: changing their results (including
+  blank slots becoming 0) invalidates existing histories. Gate no-op healing with
+  `canHeal` instead.
 - **Sheets**: ApplicationV2 + `HandlebarsApplicationMixin` (`module/apps/`). PARTS per
   template file, `static TABS` + `_prepareTabs("primary")`, declarative `actions` map
   instead of listeners — a `data-action` in a template MUST have a matching entry in
@@ -112,8 +122,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   derived fields (`attributes.*.current`, `hp.*`) are recomputed in data
   preparation so they are not AE-targetable.
 - `lang/en.json`: add keys, never repurpose existing ones.
-- Game flavour (world setting `characterSheet`: 1 Domesday / 2 Gothic / 3 Rome) only
-  swaps the Favour/Renown label today, but keep new flavour logic keyed on it.
+- Game flavour (world setting `characterSheet`: 1 Domesday / 2 Gothic / 3 Rome)
+  selects combat outcomes, damage and recovery rules as well as the Favour/Renown
+  label. Read it through `edition()` and keep new flavour logic keyed on it.
 - The Arion Games trademark/legal text (module header, settings hint, README) must be
   preserved verbatim **per location as inherited from v0.3.3** — the README's public
   wording has always differed slightly from the module header; that divergence is

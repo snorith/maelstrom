@@ -49,13 +49,17 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 - [ ] `hp.max` = `attributes.endurance.current + 20`
 - [ ] `hp.value` = `hp.max − hp.wounds` (may go negative; no clamping in old code)
 - [ ] Status derivation (used by sheet icons, not persisted):
-      unconscious when `hp.wounds > endurance.current`; dead when `hp.wounds > hp.max`
+      unconscious when `hp.wounds > endurance.current`; dead when `hp.wounds > hp.max`.
+      Domesday also stays unconscious at exactly `endurance.current` when recovering
+      from above it. Encounter flags `down` and `dead` force either status. Status
+      notices use the same rule
 
-### 1.3 Attribute roll (`rollAttribute(attributeName, modifiers=[], itemName='')`)
+### 1.3 Attribute roll (`rollAttribute(attributeName, { modifiers=[], itemName='', quick=false })`)
 
 - [ ] If attribute ∈ physical set {attack, missile, defence, speed, agility} and
       `armour.penalty` is finite and ≠ 0: prepend penalty to modifiers
-- [ ] Open modifiers dialog (see §5). Cancel (button or close) aborts with no roll
+- [ ] Open modifiers dialog (see §5). Cancel (button or close) aborts with no roll.
+      `quick` (Shift-click) skips the dialog
 - [ ] Dialog modifier appended; non-finite modifiers filtered out; attribute `current`
       prepended → target = sum of all; **floor at 0** if negative
 - [ ] Roll `1d100`
@@ -65,10 +69,11 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
   - [ ] else R ≤ floor(T/10) → `criticalsuccess`
   - [ ] else → `success`
 - [ ] Chat card: flavor = h3 title (localized "Rolling {attribute}" or
-      "Rolling {attribute} with {item}"), then "Modified attribute: {a + b + c = T}"
-      breakdown (single value shown without `=` when only one term), then outcome
+      "Rolling {attribute} with {item}"), then a list of named terms (attribute,
+      armour penalty, conditions, item, situation; zero terms omitted), a note when the
+      floor applied, "Modified attribute: {value}", then outcome
       line (large, bold, centered). All interpolated values HTML-escaped. Speaker =
-      the actor. Public roll
+      the actor. Use selected visibility, defaulting to the current chat mode
 - [ ] Triggered from: attribute dice icon (no item, no extra modifier); weapon AS
       dice (attribute = weapon's attack attribute, modifier = weapon `as`, item =
       weapon name); weapon DS dice (defence attribute, `ds`, name)
@@ -91,8 +96,8 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 
 ### 1.6 Wound buttons
 
-- [ ] **Heal all** (stethoscope): every wound slot with finite value > 0 decrements
-      by 1; non-finite → 0. Enabled only when total wounds > 0
+- [ ] **Heal all** (stethoscope): every non-excluded wound slot with finite value > 0 decrements
+      by 1; blank or non-finite → 0. Enabled only when a non-excluded wound is > 0
 - [ ] **Bleeding damage** (plus icon on the bloodloss slot): adds `wounds.bloodloss`
       to slot 10 (creates it as the value if slot non-finite). Enabled only when
       `bloodloss` ≠ 0
@@ -139,18 +144,22 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 
 ### 2.1 `ability`
 
-- [ ] Fields: `rank` — string, `benefit` — string, `notes` — HTML (rich editor)
+- [ ] Fields: `rank` — string, `benefit` — string, `notes` — HTML (rich editor),
+      `check.mode` — `none` (default) / `attribute` / `formula`, `check.attribute` —
+      attribute key or blank, `check.rankBonus` + `check.modifier` — integers or null,
+      `check.formula` — string
 - [ ] Default icon `icons/svg/aura.svg`; default name localized "New Ability"
-- [ ] Sheet: name+img header; Attributes tab (rank, benefit), Description tab (notes)
+- [ ] Sheet: name+img header; Attributes tab (rank, benefit, roll setup), Description tab (notes)
 
 ### 2.2 `weapon`
 
-- [ ] Fields: `as` — number-ish, `ds` — number-ish, `damage` — string (dice formula),
+- [ ] Fields: `as` — number-ish, `ds` — number-ish, `kind` — damage type `sharp` /
+      `blunt` / `firearm` / `other`, or blank to ask on each attack, `damage` — string (dice formula),
       `range` — string, `attributes.attack` + `attributes.defence` — attribute keys
       (selects over all 10 attributes; defaults `attack`/`defence`), `notes` — HTML,
       `price` — string (declared, never on sheet; keep), `carriable` — bool (same)
 - [ ] Default icon `icons/svg/combat.svg`; default name localized "New Weapon"
-- [ ] Sheet: header + Attributes tab (as, ds, damage + hint, range, two attribute
+- [ ] Sheet: header + Attributes tab (as, ds, damage + hint, damage type, range, two attribute
       selects), Description tab
 - [ ] Ordering: OLD had `order`/`lastOrder` fields + a ±6 order `<select>` on the
       weapon sheet header + reassign-on-render (0,5,10…). NEW (D6): core `sort` field
@@ -200,7 +209,7 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 ## 4. Settings & flavour
 
 - [ ] World setting `characterSheet`: 1 = Domesday, 2 = Gothic, 3 = Rome (dropdown,
-      default 1). Only observable effect: Favour/Renown label (§3). Keep as select
+      default 1). Controls combat, recovery and Favour/Renown (§3). Keep as select
       for future flavour divergence
 - [ ] World setting `trademarkNotice`: config-page-only legal text (type-less
       pseudo-setting rendering the Arion Games notice as its hint). Preserve the
@@ -208,7 +217,7 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
 
 ## 5. Modifiers dialog
 
-- [ ] Prompt: single number input (default 0, autofocused, select-on-focus), label +
+- [ ] Prompt: visibility, named preview, preset and situational number input (default 0, autofocused, select-on-focus), label +
       tooltip; Cancel / Continue buttons; Continue = default; close = cancel
 - [ ] NEW: DialogV2.wait, no inline `<script>`, autofocus via attribute/render hook
 
@@ -244,3 +253,10 @@ Accept any mix of:
 - `equipment` item type (D5), `attributes.*.test`, `roll.modifier`, `order`/`lastOrder`
 - jQuery (AppV2 actions + vanilla DOM)
 - The in-memory-only wound mutation behavior (§1.6 — now persists)
+
+
+## Combat and checks
+
+The [combat plan](combat-plan.md) defines the matrix and referee choices. The [wound contract](wound-review.md) governs encounter operations, including replay and healing. Weapon damage type (`kind`) is optional. Ability checks default to none and preserve rank text. Shift-click bypasses the modifier dialog when a target is known. Dragged checks use actor UUIDs and owner checks.
+
+The compact character view reuses the existing actor. Stun counts remaining round boundaries. A newly inflicted one-round stun counts the partial current round plus the next. Stored injury modifiers affect roll targets only. GM conditions can force unconsciousness or death. The active GM can opt into automatic completed-round processing. Manual healing and bleeding remain explicit interventions.

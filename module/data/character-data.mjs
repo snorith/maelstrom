@@ -1,4 +1,6 @@
+import { edition } from "../settings.mjs";
 import { projectWoundJournal } from "../wound-journal.mjs";
+import { DEATH_MARGIN, healthStatus } from "../combat-rules.mjs";
 const { fields } = foundry.data;
 
 /** The ten Maelstrom attributes, in sheet order. */
@@ -14,9 +16,6 @@ export const ATTRIBUTES = [
 	"speed",
 	"agility"
 ];
-
-/** Attributes that suffer the armour penalty on rolls. */
-export const PHYSICAL_ATTRIBUTES = ["attack", "missile", "defence", "speed", "agility"];
 
 /** Number of wound slots; the last slot is bloodloss damage. */
 export const WOUND_SLOTS = 11;
@@ -194,10 +193,14 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 	prepareDerivedData() {
 		super.prepareDerivedData();
 		this.woundJournalError = null;
+		this.encounter = undefined;
+		this.previousWounds = undefined;
 		const actor = this.parent;
 		try {
 			const state = projectWoundJournal(actor, this._source.wounds);
 			if (state) {
+				this.encounter = state.encounter;
+				this.previousWounds = state.previousTotal;
 				this.wounds.wounds = [...state.wounds];
 				this.wounds.bloodloss = state.bloodloss;
 			}
@@ -211,7 +214,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		}
 
 		this.hp.wounds = this.totalWounds;
-		this.hp.max = this.attributes.endurance.current + 20;
+		this.hp.max = this.attributes.endurance.current + DEATH_MARGIN;
 		this.hp.value = this.hp.max - this.hp.wounds;
 	}
 
@@ -223,11 +226,16 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		);
 	}
 
+	get healthStatus() {
+		return healthStatus({ total: this.hp.wounds, previousTotal: this.previousWounds,
+			encounter: this.encounter, endurance: this.attributes.endurance.current }, edition());
+	}
+
 	get isUnconscious() {
-		return this.hp.wounds > this.attributes.endurance.current;
+		return this.healthStatus.unconscious;
 	}
 
 	get isDead() {
-		return this.hp.wounds > this.hp.max;
+		return this.healthStatus.dead;
 	}
 }

@@ -106,6 +106,8 @@ await actor.applyWoundOperation({ type: "setWound", slot: 3, expectedValue: 0, v
 await actor.applyWoundOperation({ type: "setBleedingCount", expectedValue: 2, value: 3 });
 ```
 
+The GM encounter operation also stores bounded combat metadata in revisions. Its comparison uses the latest successful local revision and the complete prior state. The event key is independent of the transport retry ID. Both manual healing and downtime skip marked slots. See [wound operations](z/wound-review.md) for replay, undo, correction and fork semantics. Back up and restart all clients together before the first encounter write. Older clients cannot read the new operation.
+
 Direct numeric `actor.update()` is rejected once the actor has journal records.
 Unrelated document edits and injury notes still work normally. Imports/exports must
 retain the embedded journal items; tools reading raw numeric source alone will see
@@ -114,6 +116,11 @@ the starting values, and its next edit starts its own branch. Overwriting an exi
 journal-backed actor with older JSON is not a supported wound reset operation.
 The Import Data action explicitly rejects that operation with guidance to import
 into a new character; it does not report a successful import.
+In Domesday, undo restores the previous direction of travel at END. New forks
+store that direction in optional revision-one `baselinePreviousTotal` metadata.
+An older fork without this metadata has no known initial direction. A legacy
+token wound override also starts with unknown direction.
+
 Unlinked tokens inherit base wounds until their first journal edit, which snapshots
 a token-specific branch independent of subsequent base edits.
 Existing pre-journal token numeric overrides are preserved rather than replaced
@@ -132,7 +139,10 @@ the protocol guarantee. No custom Foundry server code is required.
 Plain HTTP LAN clients work: IDs use getRandomValues and local SHA-256.
 Normal wound editing still requires a connected GM.
 
-Each GM window queues operations per actor. Separate GM windows can still compete.
+Each GM window queues operations per actor. A disconnect cancels running and
+queued attempts on that connection. A running attempt also expires after ten
+seconds. The original request ID survives retry so a late write is counted once.
+Separate GM windows can still compete.
 An acknowledgement adapter quietly rejects only the exact duplicate-ID collision
 for a registered journal creation, allowing its normal read/retry loop to continue.
 Other database errors retain their notifications. Core may still log expected

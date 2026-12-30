@@ -13,3 +13,6 @@ export const SYSTEM_ID = "maelstrom";
  */
 export const INITIATIVE_FORMULA =
 	"2d10 + @attributes.speed.current + @initiative.modifier + (@attributes.speed.current / 100)";
+
+/** Attributes that suffer the armour penalty on rolls. */
+export const PHYSICAL_ATTRIBUTES = ["attack", "missile", "defence", "speed", "agility"];

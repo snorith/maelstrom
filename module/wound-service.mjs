@@ -3,6 +3,7 @@ import { validateWoundOperation, WoundOperationError } from "./wound-operations.
 import { woundRequestId } from "./wound-ids.mjs";
 import { commitWoundRequest } from "./wound-journal.mjs";
 import { createWoundRevision, readWoundBaseline } from "./wound-database.mjs";
+import { escapeHTML } from "./display.mjs";
 
 const CHANNEL = `system.${SYSTEM_ID}`;
 const PROTOCOL = "wound-journal-v1";
@@ -11,12 +12,13 @@ const unresolved = new Map();
 const inFlight = new Set();
 const retryTimers = new Map();
 const actorQueues = new Map();
+let connection = new AbortController();
 const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending"]);
 const codeError = (code) => new WoundOperationError(code);
 const storageKey = () => `${SYSTEM_ID}.wounds.${game.world.id}.${game.user.id}`;
-const canEdit = (actor, userId) => {
+const canEdit = (actor, userId, operation) => {
 	const user = game.users.get(userId);
-	return !!user?.active && actor.testUserPermission(user, "OWNER");
+	return !!user?.active && (operation?.type !== "encounter" || user.isGM) && actor.testUserPermission(user, "OWNER");
 };
 const changed = (actor) => Hooks.callAll("maelstromWoundStatus", actor);
 const save = () => sessionStorage.setItem(storageKey(), JSON.stringify([...unresolved]));
@@ -27,6 +29,17 @@ export function woundStatus(actor) {
 	return unresolved.has(actor.uuid) ? "pending" : !game.socket?.connected || !game.users?.activeGM ? "unavailable" : "ready";
 }
 export const pendingWoundOperation = (actor) => unresolved.get(actor.uuid)?.operation;
+
+/** Localized text for a coordinator failure. Errors without a code count as unconfirmed writes. */
+export function woundErrorText(error) {
+	const key = `MAELSTROM.wounds.coordinator.${error?.code ?? "retryableWrite"}`;
+	return game.i18n.localize(game.i18n.has(key) ? key : "MAELSTROM.wounds.journal.offline");
+}
+
+/** Notification text for actions that can fail validation as well as a wound write. */
+export function actionErrorText(error, fallback = "") {
+	return error instanceof WoundOperationError ? woundErrorText(error) : escapeHTML(error?.message || fallback);
+}
 
 async function resolveActor(uuid) {
 	if (typeof uuid !== "string" || uuid.length > 256 || uuid.startsWith("Compendium.")) return null;
@@ -47,6 +60,43 @@ async function readJournal(actor) {
 	return { items, ...await readWoundBaseline(actor) };
 }
 
+// The database acknowledgement can disappear on a brief disconnect. Bound
+// the GM queue itself, independently of the caller's 15-second RPC timeout.
+async function commitAttempt(actor, request, signal) {
+	let cancelled = false;
+	function checkConnection() {
+		if (cancelled || signal.aborted || !game.socket.connected || !game.user.isGM
+			|| game.users.activeGM?.id !== game.user.id) throw codeError("retryableWrite");
+	}
+	checkConnection();
+	const deadline = Promise.withResolvers();
+	const cancel = () => {
+		cancelled = true;
+		deadline.reject(codeError("retryableWrite"));
+	};
+	const timer = setTimeout(cancel, 10000);
+	signal.addEventListener("abort", cancel, { once: true });
+	try {
+		const work = commitWoundRequest({
+			read: () => { checkConnection(); return readJournal(actor); },
+			create: record => {
+				checkConnection();
+				return createWoundRevision(actor, record);
+			},
+			canWrite: () => {
+				checkConnection();
+				return canEdit(actor, request.senderId, request.operation);
+			}
+		}, actor.uuid, request);
+		// An already dispatched create can still land. Retrying the original
+		// request reads its receipt or competes for the same revision ID.
+		return await Promise.race([work, deadline.promise]);
+	} finally {
+		clearTimeout(timer);
+		signal.removeEventListener("abort", cancel);
+	}
+}
+
 async function receive(message, senderId) {
 	if (!message || message.protocol !== PROTOCOL || typeof senderId !== "string") return;
 	if (message.kind === "reply") {
@@ -59,22 +109,16 @@ async function receive(message, senderId) {
 	}
 	if (message.kind !== "operation" || !game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
 	if (typeof message.callId !== "string" || message.callId.length > 64) return;
+	const { signal } = connection;
 	try {
 		const actor = await resolveActor(message.actorUuid);
 		if (!actor) throw codeError("invalidActor");
-		if (!canEdit(actor, senderId)) throw codeError("permissionDenied");
+		if (!canEdit(actor, senderId, message.request?.operation)) throw codeError("permissionDenied");
 		const request = { id: message.request?.id, operation: message.request?.operation, senderId };
 		// Serialize the entire read/propose/create loop locally. Deterministic
 		// revision IDs still arbitrate other GM windows and late writes.
 		const previous = actorQueues.get(actor.uuid) ?? Promise.resolve();
-		const work = previous.then(() => commitWoundRequest({
-			read: () => readJournal(actor),
-			create: (record) => createWoundRevision(actor, record),
-			canWrite: () => {
-				if (!game.socket.connected || !game.user.isGM) throw codeError("retryableWrite");
-				return canEdit(actor, senderId);
-			}
-		}, actor.uuid, request));
+		const work = previous.then(() => commitAttempt(actor, request, signal));
 		const tail = work.catch(() => {});
 		actorQueues.set(actor.uuid, tail);
 		void tail.then(() => { if (actorQueues.get(actor.uuid) === tail) actorQueues.delete(actor.uuid); });
@@ -164,10 +208,15 @@ async function send(actor, request) {
 
 export async function submitWoundOperation(actor, operation) {
 	validateWoundOperation(operation);
+	if (operation.type === "encounter" && !game.user.isGM) throw codeError("permissionDenied");
 	if (unresolved.has(actor.uuid)) throw codeError("pending");
 	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation };
 	unresolved.set(actor.uuid, request);
-	try { save(); } catch (error) { unresolved.delete(actor.uuid); throw error; }
+	try { save(); } catch {
+		// Never sent, so it must not read as a pending write that will retry.
+		unresolved.delete(actor.uuid);
+		throw codeError("storageFailed");
+	}
 	changed(actor);
 	return send(actor, request);
 }
@@ -217,6 +266,8 @@ export function registerWoundService() {
 	} catch { /* Invalid local data cannot confer write authority. */ }
 	game.socket.on(CHANNEL, receive);
 	game.socket.on("disconnect", () => {
+		connection.abort();
+		connection = new AbortController();
 		for (const pending of calls.values()) { clearTimeout(pending.timer); pending.reject(codeError("retryableWrite")); }
 		calls.clear();
 		changed(null);

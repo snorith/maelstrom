@@ -10,6 +10,7 @@ export class WeaponData extends foundry.abstract.TypeDataModel {
 			order: new fields.NumberField({ required: true, nullable: true, initial: null }),
 			as: new fields.NumberField({ required: true, nullable: true, initial: null }),
 			ds: new fields.NumberField({ required: true, nullable: true, initial: null }),
+			kind: new fields.StringField({ initial: "" }),
 			damage: new fields.StringField({ initial: "" }),
 			range: new fields.StringField({ initial: "" }),
 			// No `choices:` here — choices INVALIDATE nonconforming legacy documents

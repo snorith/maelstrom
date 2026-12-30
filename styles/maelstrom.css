@@ -415,3 +415,295 @@
 .maelstrom-roll-error {
 	color: var(--color-level-error, #c00);
 }
+
+/* ------------------------------------ */
+/* Header: combat desk button           */
+/* ------------------------------------ */
+
+.maelstrom .sheet-header .header-title-row {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+
+	& h1.char-name {
+		flex: 1 1 auto;
+		min-width: 0;
+	}
+
+	& .combat-desk-button {
+		flex: 0 0 auto;
+		width: 34px;
+		height: 34px;
+		padding: 0;
+		font-size: var(--font-size-18, 1.05em);
+		line-height: 1;
+		color: var(--maelstrom-accent);
+		background: var(--maelstrom-subtle);
+		border: 1px solid var(--maelstrom-border);
+		border-radius: 4px;
+		cursor: pointer;
+
+		&:hover,
+		&:focus {
+			background: var(--maelstrom-field-bg-focus);
+			border-color: var(--maelstrom-accent);
+			box-shadow: 0 0 6px var(--maelstrom-accent);
+			outline: none;
+		}
+	}
+}
+
+/* ------------------------------------ */
+/* Combat desk (compact dialog)         */
+/* ------------------------------------ */
+
+.maelstrom.combat-desk .dialog-content {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	padding: 8px;
+	max-height: 70vh;
+	overflow-y: auto;
+
+	& .desk-heading {
+		margin: 0 0 4px;
+		padding-bottom: 2px;
+		font-size: var(--font-size-13, 0.85em);
+		font-weight: bold;
+		text-transform: uppercase;
+		color: var(--maelstrom-accent);
+		border-bottom: 1px solid var(--maelstrom-border);
+	}
+
+	/* Status: HP, badges, wound strip, chips */
+	& .desk-hp {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+
+		& .desk-hp-text {
+			display: flex;
+			align-items: baseline;
+			gap: 8px;
+			flex-wrap: wrap;
+
+			& strong {
+				font-size: var(--font-size-20, 1.2em);
+				color: var(--maelstrom-accent);
+			}
+		}
+
+		& .desk-hp-bar {
+			height: 8px;
+			border: 1px solid var(--maelstrom-border);
+			border-radius: 4px;
+			background: var(--maelstrom-subtle);
+			overflow: hidden;
+
+			& .desk-hp-fill {
+				display: block;
+				height: 100%;
+				background: var(--maelstrom-accent);
+			}
+		}
+
+		&.hurt .desk-hp-fill {
+			background: var(--color-level-warning, #b45f06);
+		}
+
+		&.critical .desk-hp-fill {
+			background: var(--color-level-error, #c00);
+		}
+
+		& .desk-wounds {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 2px;
+		}
+	}
+
+	& .desk-wound {
+		min-width: 22px;
+		height: 22px;
+		line-height: 20px;
+		padding: 0 2px;
+		text-align: center;
+		font-size: var(--font-size-14, 0.85em);
+		border: 1px solid var(--maelstrom-border);
+		border-radius: 3px;
+		background: var(--maelstrom-subtle);
+
+		&.filled {
+			font-weight: bold;
+			color: var(--maelstrom-accent);
+			border-color: var(--maelstrom-accent);
+		}
+
+		&.bloodloss-slot {
+			border-color: crimson;
+
+			&.filled {
+				color: white;
+				background-color: darkred;
+			}
+		}
+	}
+
+	& .desk-badge {
+		font-size: x-small;
+		font-weight: bold;
+		text-transform: uppercase;
+		padding: 0 5px;
+		border: 1px solid currentColor;
+		border-radius: 3px;
+
+		&.down { color: var(--color-level-warning, #b45f06); }
+		&.unconscious { color: var(--color-level-warning, #b45f06); }
+		&.dead { color: var(--color-level-error, #c00); }
+	}
+
+	& .desk-chips {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+
+	& .desk-chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 4px;
+		padding: 1px 8px;
+		font-size: var(--font-size-14, 0.85em);
+		border: 1px solid var(--maelstrom-border);
+		border-radius: 10px;
+		background: var(--maelstrom-subtle);
+
+		&.bleed,
+		&.bloodloss {
+			color: crimson;
+			border-color: crimson;
+		}
+
+		&.armour {
+			color: var(--maelstrom-accent);
+			border-color: var(--maelstrom-accent);
+		}
+
+		&.bandage,
+		&.stun {
+			font-style: italic;
+		}
+	}
+
+	/* Timed injuries & conditions */
+	& .desk-conditions ul {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+
+		& .desk-condition {
+			display: flex;
+			align-items: baseline;
+			gap: 6px;
+			padding: 1px 0;
+			border-bottom: 1px dashed var(--maelstrom-border);
+
+			& .detail {
+				color: var(--maelstrom-accent);
+			}
+		}
+	}
+
+	/* Buttons */
+	& .desk-buttons {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+
+	& .desk-btn {
+		display: inline-flex;
+		align-items: center;
+		gap: 5px;
+		padding: 2px 10px;
+		font-size: var(--font-size-14, 0.85em);
+		color: inherit;
+		background: var(--maelstrom-subtle);
+		border: 1px solid var(--maelstrom-border);
+		border-radius: 3px;
+		cursor: pointer;
+
+		&:hover:not([disabled]),
+		&:focus:not([disabled]) {
+			background: var(--maelstrom-field-bg-focus);
+			border-color: var(--maelstrom-accent);
+			outline: none;
+		}
+
+		&[disabled] {
+			opacity: 0.4;
+			cursor: not-allowed;
+		}
+	}
+
+	& .desk-wound-status {
+		margin: 4px 0 0;
+		font-size: var(--font-size-14, 0.85em);
+	}
+
+	/* Weapons table: compact single-line rows */
+	& table.weapons {
+		margin: 0;
+
+		& td {
+			padding: 1px 3px;
+		}
+
+		& .desk-weapon-actions {
+			white-space: nowrap;
+
+			& .desk-icon {
+				padding: 0 3px;
+				background: transparent;
+				border: none;
+			}
+		}
+	}
+
+	/* Referee section visually separated from owner controls */
+	& .desk-gm {
+		padding-top: 4px;
+		border-top: 1px solid var(--maelstrom-accent);
+	}
+}
+
+.maelstrom-roll-terms {
+	list-style: none;
+	margin: 0.4rem 0;
+	padding: 0;
+	font-variant-numeric: tabular-nums;
+
+	& li {
+		display: flex;
+		justify-content: space-between;
+		gap: 1rem;
+		border-bottom: 1px dotted var(--color-border-light-tertiary);
+	}
+	& .term-value {
+		font-weight: 600;
+	}
+}
+
+.maelstrom-roll-outcome-criticalsuccess,
+.maelstrom-roll-outcome-criticalfail {
+	border-block: 2px solid currentColor;
+	padding-block: 0.25rem;
+	text-transform: uppercase;
+}
+
+.maelstrom-roll-outcome-criticalsuccess { color: var(--color-level-success, #318255); }
+.maelstrom-roll-outcome-criticalfail { color: var(--color-level-error, #b32525); }
+
+.maelstrom [data-drag-kind] { cursor: grab; }
