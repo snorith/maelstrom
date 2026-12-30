@@ -1,4 +1,4 @@
-import { combatOutcome, opposed, damageResult, specialTable } from "../combat-rules.mjs";
+import { OUTCOMES, combatOutcome, opposed, damageResult, specialTable } from "../combat-rules.mjs";
 import { ask, select, number, injuryFields, addCondition } from "../apps/recovery.mjs";
 import { headFor, commit } from "../recovery-service.mjs";
 import { edition } from "../settings.mjs";
@@ -8,7 +8,7 @@ import { attackKinds } from "../weapon-kinds.mjs";
 import { stackNamedTerms } from "../rolls.mjs";
 import { describeTarget } from "../roll-target.mjs";
 import {
-	defaultRollMode, evaluateRoll, messageModeOption, normalizeRollMode, renderTermsHTML, rollModeOptions
+	defaultRollMode, evaluateRoll, messageModeOption, normalizeRollMode, renderTermsHTML, renderFloorHTML, rollModeOptions
 } from "../ability-rolls.mjs";
 
 const weapons = actor => actor.items.filter(i => i.type === "weapon");
@@ -58,7 +58,7 @@ async function check(actor, attribute, weapon, situation, title, flags, mode, au
 	const result = flags.stage === "defence" ? opposed(card(parent).outcome,outcome) :
 		flags.free ? opposed(outcome,"fail") : "";
 	const verdict = [automatic ? game.i18n.localize("MAELSTROM.combat.unconscious") : "", outcomeText(outcome)].filter(Boolean).join(" · ");
-	const flavor = `<h3>${escapeHTML(title)}</h3>${renderTermsHTML(target)}<p>${escapeHTML(game.i18n.format("MAELSTROM.roll.outcome.attribute.value.modified", { value: target.total }))}</p><strong>${escapeHTML(verdict)}</strong>`
+	const flavor = `<h3>${escapeHTML(title)}</h3>${renderTermsHTML(target)}${renderFloorHTML(target)}<p>${escapeHTML(game.i18n.format("MAELSTROM.roll.outcome.attribute.value.modified", { value: target.total }))}</p><strong>${escapeHTML(verdict)}</strong>`
 		+ (result ? `<p>${escapeHTML(game.i18n.format("MAELSTROM.combat.resultLine", { result: resultText(result) }))}</p>` : "");
 	return postRoll(roll,{speaker:ChatMessage.getSpeaker({actor}),flavor,
 		flags:{maelstrom:{exchange:{...flags,outcome,situation,threshold:target.total,edition:edition()}}}},mode,parent);
@@ -71,7 +71,7 @@ function binding(message) {
 	const token = fromUuidSync(f.token);
 	const target = token?.actor;
 	const weapon = source?.items?.get(f.weapon);
-	if (typeof f.free !== "boolean" || typeof f.missile !== "boolean"
+	if (typeof f.free !== "boolean" || typeof f.missile !== "boolean" || !OUTCOMES.includes(f.outcome)
 		|| !f.source || !f.token || !source || source.documentName !== "Actor" || token?.documentName !== "Token" || !target || target.uuid !== f.target
 		|| !owner(source,message.author) || weapon?.type !== "weapon" || weapon.system.damage !== f.formula
 		|| !Object.hasOwn(attackKinds(edition()),f.kind)) throw new Error(game.i18n.localize("MAELSTROM.combat.staleAttack"));
@@ -175,27 +175,41 @@ function verifyCheck(message, actor, defending) {
 	return `<p>${escapeHTML(item?.name ?? game.i18n.localize("MAELSTROM.combat.unarmed"))} · ${escapeHTML(game.i18n.format("MAELSTROM.combat.rollAgainst", { roll: roll.total, target: target.total }))}</p>${renderTermsHTML(target)}`;
 }
 
+/** A counterattack counts only while the exchange that granted it still stands. */
+function requireParent(message, source, target) {
+	const f = card(message);
+	const parent = binding(game.messages.get(f.origin));
+	const head = headFor(source);
+	const receipt = Array.from(head.requests.values()).find(entry =>
+		!entry.error && entry.request.operation.event === "attack:" + f.origin);
+	if (parent.source.uuid !== target.uuid || parent.target.uuid !== source.uuid
+		|| receipt?.request.operation.counter !== message.id || head.history.events.has("undo:" + receipt.revision))
+		throw new Error(game.i18n.localize("MAELSTROM.combat.counterNotConfirmed"));
+}
+
 async function resolve(message, reply) {
 	if (!game.user.isGM) return;
 	const {source,target,weapon,f} = binding(message);
 	// A counter is posted before the parent is committed. Only the card
 	// selected by the winning parent receipt can resolve, even across GMs.
-	if (f.free) {
-		const original = game.messages.get(f.origin);
-		const parent = binding(original);
-		const parentHead = headFor(source);
-		const receipt = Array.from(parentHead.requests.values()).find(entry =>
-			!entry.error && entry.request.operation.event === "attack:" + f.origin);
-		if (parent.source.uuid !== target.uuid || parent.target.uuid !== source.uuid ||
-			receipt?.request.operation.counter !== message.id || parentHead.history.events.has("undo:" + receipt.revision)) throw new Error(game.i18n.localize("MAELSTROM.combat.counterNotConfirmed"));
-	}
+	if (f.free) requireParent(message,source,target);
 	const def = card(reply);
 	const ensureCurrent = () => {
 		if (binding(message).target.uuid !== target.uuid) throw new Error(game.i18n.localize("MAELSTROM.combat.targetChanged"));
 		verifyCheck(message,source,false);
-		if (!f.free) {
+		if (f.free) requireParent(message,source,target);
+		else {
 			requireSelection(message,target,reply);
 			verifyCheck(reply,target,true);
+		}
+	};
+	// The two characters have separate histories, so an undo can still land
+	// while this result is being written. Tell the GM rather than hide it.
+	const checkParentAfter = () => {
+		if (!f.free) return;
+		try { requireParent(message,source,target); }
+		catch {
+			ui.notifications.warn(game.i18n.format("MAELSTROM.combat.counterParentUndone", { name: escapeHTML(target.name) }),{permanent:true});
 		}
 	};
 	if (!f.free) requireSelection(message,target,reply);
@@ -246,6 +260,7 @@ async function resolve(message, reply) {
 		}
 		ensureCurrent();
 		await commit(target,head,head.state,game.i18n.format("MAELSTROM.combat.attackLabel", { result: [resultText(result), note].filter(Boolean).join(" · ") }),"attack:"+message.id,extra);
+		checkParentAfter();
 		return;
 	}
 	const data = await ask(game.i18n.localize("MAELSTROM.combat.damage"),summary + escapeHTML(note) +
@@ -255,7 +270,7 @@ async function resolve(message, reply) {
 	binding(message);
 	const rolled = await dice(source,data.formula,weapon.name+" · "+resultText(result),mode,message);
 	const outcome = damageResult(result,rolled,+data.armour,f.kind,edition());
-	await applyHit(target,head,message,outcome,note,undefined,ensureCurrent);
+	if (await applyHit(target,head,message,outcome,note,undefined,ensureCurrent)) checkParentAfter();
 }
 
 export async function correct(actor,head,last) {
@@ -286,6 +301,7 @@ async function applyHit(target,head,message,outcome,note,undo,ensureCurrent) {
 	const key = undo ? "correction:"+message.id+":"+undo : "attack:"+message.id;
 	ensureCurrent?.();
 	await commit(target,head,next,game.i18n.format("MAELSTROM.combat.attackDamageLabel", { damage: data.damage }),key);
+	return true;
 }
 
 export function renderExchange(message,html) {

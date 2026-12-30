@@ -108,6 +108,28 @@ await actor.applyWoundOperation({ type: "setBleedingCount", expectedValue: 2, va
 
 The GM encounter operation also stores bounded combat metadata in revisions. Its comparison uses the latest successful local revision and the complete prior state. The event key is independent of the transport retry ID. Both manual healing and downtime skip marked slots. See [wound operations](z/wound-review.md) for replay, undo, correction and fork semantics. Back up and restart all clients together before the first encounter write. Older clients cannot read the new operation.
 
+**Repairing an unreadable history.** When a journal fails validation, the active GM's Combat Desk
+offers only **Repair history**. It stores the last state that still replays, plus a new
+`flags.maelstrom.woundEpoch`, and then deletes the records. The order matters, and nothing is
+deleted unless the new epoch was really stored: if deletion is
+interrupted the journal is still invalid and the repair can be run again. Requests carry the epoch
+they were made under. One from before the repair is rejected as `historyReset`, because its receipt is
+gone and it could otherwise apply twice. A token repair deletes only records in its own delta, and is
+refused while the base actor's history is invalid. A repaired token keeps its own numbers and no
+longer inherits from the base actor. A former
+Represented Actor's readable records are kept. Repair then
+writes one record of the token's own, which changes nothing, so that data copied or exported from the
+token carries its wounds. If that write fails the token still reads correctly, but an actor made from it
+before its next wound change shows the base actor's wounds. A token's
+requests carry the epoch in its own delta, so repairing the base actor does not retire them. Repair stops
+waiting when the connection drops, because core never settles a write whose reply was lost, and can be run
+again. It has no time limit: a deletion that is only slow could land on later records that reuse its IDs. A create already in flight can still land after a
+repair; the resulting gap fails closed and can be repaired again.
+
+Item `_preCreate` refuses journal records that the coordinator did not propose. A modified client can
+skip that check, so the active GM also removes a record created by a player, unless later revisions
+already follow it. If no GM is connected at the time, nothing removes it.
+
 Direct numeric `actor.update()` is rejected once the actor has journal records.
 Unrelated document edits and injury notes still work normally. Imports/exports must
 retain the embedded journal items; tools reading raw numeric source alone will see

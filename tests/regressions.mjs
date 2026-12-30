@@ -279,3 +279,13 @@ test("Domesday undo at END restores consciousness in both directions despite rej
     assert.equal(model.isUnconscious,start>20);
   }
 });
+
+test("malformed legacy values do not stop the rest of the migration, and defaults are not shared", () => {
+  const model = new CharacterData(CharacterData.migrateData({ wounds: "none", initiative: 3, age: "",
+    languages: null, "languages:": { lang1: "Latin" } }));
+  assert.equal(model.languages.lang1, "Latin");
+  assert.equal(model.age, null);
+  assert.equal(model.wounds.wounds.length, 11);
+  const [first, second] = [new CharacterData({}), new CharacterData({})];
+  assert.notEqual(first._source.wounds.wounds, second._source.wounds.wounds);
+});

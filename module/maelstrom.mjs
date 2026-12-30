@@ -14,14 +14,14 @@
 
 import { correct, renderExchange } from "./documents/combat.mjs";
 import { manage } from "./apps/recovery.mjs";
-import { trackRounds, notifyStatus } from "./recovery-service.mjs";
+import { registerRoundTracking, seedRounds, notifyStatus } from "./recovery-service.mjs";
 import { openCombat } from "./apps/combat-desk.mjs";
 import { registerAbilityRolls } from "./ability-rolls.mjs";
 import { CharacterData } from "./data/character-data.mjs";
 import { AbilityData } from "./data/ability-data.mjs";
 import { WeaponData } from "./data/weapon-data.mjs";
 import { EquipmentData } from "./data/equipment-data.mjs";
-import { registerWoundService } from "./wound-service.mjs";
+import { registerWoundService, rejectForeignRevision } from "./wound-service.mjs";
 import { registerMigrationSetting, migrateWorld } from "./migrations.mjs";
 import { MaelstromActor } from "./documents/actor.mjs";
 import { MaelstromItem } from "./documents/item.mjs";
@@ -56,8 +56,9 @@ Hooks.once("init", () => {
 	Object.assign(game.maelstrom, { openCombat, attack: (actor, item, counter) => actor.rollAttack(item, counter), correct, manage });
 	registerAbilityRolls();
 	Hooks.on("renderChatMessageHTML", renderExchange);
-	Hooks.on("updateCombat", trackRounds);
+	registerRoundTracking();
 	Hooks.on("createItem", notifyStatus);
+	Hooks.on("createItem", rejectForeignRevision);
 
 	const { Actors, Items } = foundry.documents.collections;
 	Actors.registerSheet(SYSTEM_ID, MaelstromCharacterSheet, {
@@ -118,5 +119,6 @@ function registerSystemSettings() {
 /* ------------------------------------ */
 Hooks.once("ready", () => {
 	registerWoundService();
+	seedRounds();
 	return migrateWorld();
 });

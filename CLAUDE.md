@@ -17,7 +17,8 @@ and `z/SPEC.md`; `z/SPEC.md` is the contract for what the system must do).
 ## Commands
 
 ```shell
-node --check module/**/*.mjs      # the only "compile" check that exists
+node --check module/**/*.mjs      # syntax
+node scripts/check-load.mjs       # imports the entry module; catches circular-import crashes
 mise install                      # node 24 — needed only for release tooling/scripts
 ```
 
@@ -78,6 +79,10 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   First edit snapshots the old numeric baseline; unlinked tokens and imported clones
   branch from inherited history. Keep all revisions, including conflict outcomes:
   deleting old receipts would make delayed requests unsafe. No automatic compaction.
+  The one exception is `repairWoundJournal`, for an invalid journal only: it changes the
+  actor's `woundEpoch` first, so requests made before the repair are rejected.
+  `inheritedHead` picks the stream a copy or token starts from. Streams of a token's
+  former Represented Actor are ignored; anything ambiguous fails closed.
   No leases/release/recovery for journal operations. Reload/reconnect resumes pending
   requests with unchanged IDs. Old unpublished lease data is inert; deployment must
   close old clients and restart once. README_DEV.md describes the legacy-pending
@@ -91,7 +96,10 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   fail, critically when the target is ≤90 or combat uses Domesday or Rome.
   Otherwise rolls ≤ floor(target/10) critically succeed. Named terms floor at zero.
 - **Recovery**: `module/recovery-service.mjs` owns encounter commits, round tracking
-  and status notifications. `module/apps/recovery.mjs` owns the dialogs and GM
+  and status notifications. Rounds are tracked from the live `combat.round`, not
+  `combat.previous`: core rolls the round over in memory, without an update, when the
+  last combatant is deleted on its turn. A round is applied only to the state it had
+  at the boundary. `module/apps/recovery.mjs` owns the dialogs and GM
   action registry used by the combat desk. `healStep` and `healDays` in
   `module/encounter.mjs` replay stored revisions: changing their results (including
   blank slots becoming 0) invalidates existing histories. Gate no-op healing with
@@ -106,6 +114,10 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   ownership setting; HTML sanitization alone does not remove secret sections.
 - **Drag-sort**: weapon rows rely on ActorSheetV2's built-in drag/drop — `class="draggable"`
   + `data-item-id` is the entire wiring. Don't add manual DragDrop.
+  Core redraws discard typed text: `_preSyncPartState`/`_syncPartState` carry unsaved fields
+  over, and wound numbers have separate drafts. A native `change` can fire while core
+  replaces a focused input, so check the render state before acting on one. The biography is
+  saved only by its own editor (`#saveBiography`), never with the rest of the form. Limited viewers get only the header part.
 - **Dialogs**: `DialogV2` only (`module/apps/modifiers-dialog.mjs` uses
   `DialogV2.wait` with `rejectClose: false` so dismissal = cancel).
 
@@ -132,8 +144,10 @@ settings. `migrateWorld()` runs on `ready` (GM only).
 
 ## Releasing
 
-Bump `version` in `system.json` (keep `package.json` in sync), commit, tag `v<version>`,
-push the tag. `.github/workflows/release.yml` verifies tag == manifest version, stamps
+Bump `version` in `system.json`, `package.json` and the `src/system.json` tombstone (also the
+download URLs), commit, tag `v<version>`,
+push the tag. `.github/workflows/release.yml` verifies tag == both manifest versions and that the
+entry module loads, stamps
 `download`/`manifest` URLs, zips the system (archive root = system root), and publishes a
 GitHub Release. The installable manifest URL is
 `https://github.com/snorith/maelstrom/releases/latest/download/system.json`.

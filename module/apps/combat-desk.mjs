@@ -10,8 +10,8 @@
 
 import { canHeal } from "../encounter.mjs";
 import { escapeHTML, formatSigned, zeroBlank } from "../display.mjs";
-import { MANAGE_ACTIONS, conditionTarget, confirmManualBleed } from "./recovery.mjs";
-import { woundStatus, woundErrorText, actionErrorText } from "../wound-service.mjs";
+import { MANAGE_ACTIONS, manageActions, conditionTarget, confirmManualBleed } from "./recovery.mjs";
+import { woundStatus, woundErrorText, actionErrorText, isActiveGM } from "../wound-service.mjs";
 
 const { DialogV2 } = foundry.applications.api;
 
@@ -103,8 +103,8 @@ export class CombatDesk extends DialogV2 {
 
 	#renderContent() {
 		const actor = this.actor;
+		if (!actor.isOwner) return "";
 		const system = actor.system;
-		const editable = actor.isOwner;
 		const status = woundStatus(actor);
 
 		const encounter = system.encounter && typeof system.encounter === "object" ? system.encounter : null;
@@ -191,13 +191,13 @@ export class CombatDesk extends DialogV2 {
 			</section>` : "";
 
 		const woundReady = status === "ready";
-		const healable = editable && woundReady && canHeal({ wounds, encounter });
-		const canBleed = editable && woundReady && Number.isFinite(bleedingCount) && bleedingCount > 0;
+		const healable = woundReady && canHeal({ wounds, encounter });
+		const canBleed = woundReady && Number.isFinite(bleedingCount) && bleedingCount > 0;
 		const statusLine = woundReady ? "" : `<p role="status" class="desk-wound-status">${escapeHTML(game.i18n.localize(statusKey(status)))}</p>`;
 		const controlsHtml = `
 			<section class="desk-controls">
 				<div class="desk-buttons">
-					${textButton("rollInitiative", "fa-bolt", game.i18n.localize("MAELSTROM.initiative.header"), editable, game.i18n.localize("MAELSTROM.initiative.roll.title"))}
+					${textButton("rollInitiative", "fa-bolt", game.i18n.localize("MAELSTROM.initiative.header"), true, game.i18n.localize("MAELSTROM.initiative.roll.title"))}
 					${textButton("healWounds", "fa-stethoscope", game.i18n.localize("MAELSTROM.desk.heal"), healable, game.i18n.localize("MAELSTROM.wounds.heal.one"))}
 					${textButton("bleedingDamage", "fa-droplet", game.i18n.localize("MAELSTROM.desk.bleed"), canBleed, game.i18n.localize("MAELSTROM.wounds.wounds.bleeding.damage.one.round"))}
 				</div>
@@ -222,17 +222,17 @@ export class CombatDesk extends DialogV2 {
 					</thead>
 					<tbody>
 					${weapons.map((item) => {
-						const canDamage = editable && !!item.system.damage?.trim();
+						const canDamage = !!item.system.damage?.trim();
 						return `<tr class="item" data-item-id="${escapeHTML(item.id)}">
 							<td class="left-align-text">${escapeHTML(item.name)}</td>
 							<td>${escapeHTML(zeroBlank(item.system.as))}</td>
 							<td>${escapeHTML(zeroBlank(item.system.ds))}</td>
 							<td class="left-align-text">${escapeHTML(item.system.damage ?? "")}</td>
 							<td class="desk-weapon-actions">
-								${iconButton("weaponAttack", "fa-crosshairs", editable, game.i18n.localize("MAELSTROM.desk.attackTarget"), item.id)}
-								${iconButton("weaponDefence", "fa-shield-alt", editable, game.i18n.localize("MAELSTROM.weapons.roll.defence"), item.id)}
+								${iconButton("weaponAttack", "fa-crosshairs", game.i18n.localize("MAELSTROM.desk.attackTarget"), item.id)}
+								${iconButton("weaponDefence", "fa-shield-alt", game.i18n.localize("MAELSTROM.weapons.roll.defence"), item.id)}
 								${canDamage
-									? iconButton("weaponDamage", "fa-dice-d20", true, game.i18n.localize("MAELSTROM.weapons.roll.damage"), item.id)
+									? iconButton("weaponDamage", "fa-dice-d20", game.i18n.localize("MAELSTROM.weapons.roll.damage"), item.id)
 									: `<i class="fas fa-dice-d20 disabled"></i>`}
 							</td>
 						</tr>`;
@@ -241,11 +241,13 @@ export class CombatDesk extends DialogV2 {
 				</table>
 			</section>` : "";
 
-		const gmHtml = game.user.isGM ? `
+		// Only the active GM can repair, so another GM is offered nothing for an unreadable history.
+		const invalid = status === "invalidJournal";
+		const gmHtml = game.user.isGM && (!invalid || isActiveGM()) ? `
 			<section class="desk-gm">
 				<h3 class="desk-heading">${escapeHTML(game.i18n.localize("MAELSTROM.desk.referee"))}</h3>
 				<div class="desk-buttons">
-					${Object.entries(MANAGE_ACTIONS).map(([action, { icon, label }]) => {
+					${manageActions(invalid).map(([action, { icon, label }]) => {
 						return `<button type="button" class="desk-btn" data-action="manage" data-manage-action="${action}"
 							data-tooltip="${escapeHTML(game.i18n.format("MAELSTROM.desk.refereeAction", { action: game.i18n.localize(label) }))}"><i class="fas ${icon}" aria-hidden="true"></i>${escapeHTML(game.i18n.localize(label))}</button>`;
 					}).join("")}
@@ -264,9 +266,13 @@ export class CombatDesk extends DialogV2 {
 		if (this.#disposers.length) return;
 
 		const isMine = (actor) => actor?.uuid === this.actor.uuid;
-		const isOwned = (item) => item?.parent?.uuid === this.actor.uuid;
+		const isToken = (token) => !!this.actor.parent && token.uuid === this.actor.parent.uuid;
+		// Changes to a base actor or its items reach its unlinked tokens without a hook of their own.
+		const isBase = (actor) => !!actor && !actor.parent && actor.id === this.actor.id;
+		const isOwned = (item) => isMine(item?.parent) || isBase(item?.parent);
 		const rerender = () => {
 			if (!this.rendered) return;
+			if (!this.actor.isOwner) return void this.close();
 			const title = this.options.window.title = deskTitle(this.actor);
 			try {
 				this.render({ window: { title } }).catch((error) => console.error("Maelstrom | Combat desk re-render failed", error));
@@ -282,8 +288,22 @@ export class CombatDesk extends DialogV2 {
 		on("updateActor", (actor, change) => {
 			// system covers wounds/derived HP, encounter state, armour and
 			// initiative; ownership changes re-gate the owner controls
-			if (isMine(actor) && (change?.system || change?.name !== undefined
-				|| change?.img !== undefined || change?.ownership !== undefined)) rerender();
+			// (v13's dialog replaces the whole object as "==ownership")
+			if ((isMine(actor) || isBase(actor)) && (change?.system || change?.name !== undefined
+				|| change?.img !== undefined || change?.ownership !== undefined || change?.["==ownership"] !== undefined)) rerender();
+		});
+		on("updateUser", (user) => {
+			if (user.id === game.user.id) rerender();
+		});
+		// Reassigning or relinking a token replaces its synthetic actor.
+		on("updateToken", (token, change) => {
+			if (isToken(token) && ("actorId" in change || "actorLink" in change)) this.close();
+		});
+		on("deleteToken", (token) => {
+			if (isToken(token)) this.close();
+		});
+		on("deleteScene", (scene) => {
+			if (this.actor.parent?.parent?.uuid === scene.uuid) this.close();
 		});
 		on("deleteActor", (actor) => {
 			if (isMine(actor)) this.close();
@@ -408,7 +428,7 @@ export class CombatDesk extends DialogV2 {
 function statusKey(status) {
 	if (status === "pending") return "MAELSTROM.wounds.journal.pending";
 	if (status === "blocked") return "MAELSTROM.wounds.journal.blocked";
-	if (status === "invalidJournal") return "MAELSTROM.wounds.coordinator.invalidJournal";
+	if (["invalidJournal", "unsupportedActor"].includes(status)) return `MAELSTROM.wounds.coordinator.${status}`;
 	return "MAELSTROM.wounds.journal.offline";
 }
 
@@ -423,8 +443,7 @@ function textButton(action, icon, text, enabled, tooltip) {
 	return `<button type="button" class="desk-btn" data-action="${action}" data-tooltip="${tip}"${enabled ? "" : " disabled"}>${label}</button>`;
 }
 
-function iconButton(action, icon, enabled, tooltip, itemId) {
+function iconButton(action, icon, tooltip, itemId) {
 	const tip = escapeHTML(tooltip);
-	if (!enabled) return `<i class="fas ${icon} disabled" data-tooltip="${tip}"></i>`;
 	return `<button type="button" class="item-control desk-icon" data-action="${action}" data-item-id="${escapeHTML(itemId)}" data-tooltip="${tip}"><i class="fas ${icon}" aria-hidden="true"></i></button>`;
 }

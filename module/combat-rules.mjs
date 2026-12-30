@@ -1,6 +1,6 @@
 import { rollOutcome } from "./rolls.mjs";
 
-const bands = ["criticalsuccess", "success", "fail", "criticalfail"];
+export const OUTCOMES = ["criticalsuccess", "success", "fail", "criticalfail"];
 const matrix = [
 	["miss", "hit", "serious", "critical"],
 	["free", "miss", "hit", "serious"],
@@ -13,7 +13,7 @@ export function combatOutcome(roll, target, edition) {
 }
 
 export function opposed(attack, defence) {
-	const result = matrix[bands.indexOf(attack)]?.[bands.indexOf(defence)];
+	const result = matrix[OUTCOMES.indexOf(attack)]?.[OUTCOMES.indexOf(defence)];
 	if (!result) throw new Error("Invalid combat result");
 	return result;
 }

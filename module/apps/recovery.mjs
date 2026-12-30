@@ -1,7 +1,8 @@
 import { woundRequestId } from "../wound-ids.mjs";
-import { canHeal, healDays } from "../encounter.mjs";
+import { canHeal, canonical, healDays } from "../encounter.mjs";
 import { canRest, healingInterval } from "../combat-rules.mjs";
 import { headFor, commit, tick } from "../recovery-service.mjs";
+import { woundRepairPlan, repairWoundJournal } from "../wound-service.mjs";
 import { autoRoundsEnabled, edition } from "../settings.mjs";
 import { escapeHTML } from "../display.mjs";
 
@@ -105,6 +106,8 @@ async function injuries(actor, head, next, e) {
 	e.bandage = +data.bandage;
 	e.down = data.status === "down";
 	e.dead = data.status === "dead";
+	// An unchanged save would use up the eligible Undo or Correction.
+	if (JSON.stringify(canonical(next)) === JSON.stringify(head.state)) return ui.notifications.info(game.i18n.localize("MAELSTROM.combat.injuryUnchanged"));
 	return commit(actor,head,next,game.i18n.localize("MAELSTROM.combat.injuryTreatment"));
 }
 
@@ -117,15 +120,30 @@ export const MANAGE_ACTIONS = {
 	injury: { icon: "fa-notes-medical", label: "MAELSTROM.manage.injury", run: injuries },
 	downtime: { icon: "fa-bed", label: "MAELSTROM.manage.downtime", run: downtime },
 	round: { icon: "fa-stopwatch", label: "MAELSTROM.manage.round", run: processRound },
-	correction: { icon: "fa-wrench", label: "MAELSTROM.manage.correction", run: correction }
+	correction: { icon: "fa-wrench", label: "MAELSTROM.manage.correction", run: correction },
+	repair: { icon: "fa-screwdriver-wrench", label: "MAELSTROM.manage.repair", run: repair }
 };
+
+/** An unreadable history allows only repair; a readable one never offers it. */
+export const manageActions = (invalid) => Object.entries(MANAGE_ACTIONS).filter(([action]) => (action === "repair") === invalid);
 
 export async function manage(actor, action) {
 	if (!game.user.isGM || !Object.hasOwn(MANAGE_ACTIONS, action)) return;
+	if (action === "repair") return repair(actor);
 	const head = headFor(actor);
 	const next = structuredClone(head.state);
 	const encounter = next.encounter ??= {};
 	return MANAGE_ACTIONS[action].run(actor, head, next, encounter);
+}
+
+async function repair(actor) {
+	const { state } = woundRepairPlan(actor);
+	const effect = state ? game.i18n.localize("MAELSTROM.wounds.journal.repairConfirm")
+		+ " " + game.i18n.format("MAELSTROM.combat.restoreTo", { wounds: profile(state) })
+		: game.i18n.localize("MAELSTROM.wounds.journal.repairFormer");
+	if (!await ask(game.i18n.localize("MAELSTROM.manage.repair"), `<p>${escapeHTML(effect)}</p>`,
+		game.i18n.localize("MAELSTROM.manage.repair"))) return;
+	if (await repairWoundJournal(actor)) ui.notifications.info(game.i18n.localize("MAELSTROM.wounds.journal.repaired"));
 }
 
 async function undo(actor, head) {
@@ -169,9 +187,20 @@ async function downtime(actor, head, next) {
 }
 
 async function processRound(actor) {
-	const combat = game.combat;
-	if (!(combat?.round > 1)) throw new Error(game.i18n.localize("MAELSTROM.combat.noCompletedRound"));
-	const data = await ask(game.i18n.localize("MAELSTROM.combat.processMissedRound"),number("round",game.i18n.localize("MAELSTROM.combat.completedRound"),combat.round-1,1,combat.round-1)
+	const combats = Array.from(game.combats).filter(combat => combat.round > 1
+		&& combat.combatants.some(c => c.actor?.uuid === actor.uuid))
+		.sort((a,b) => (b === game.combat) - (a === game.combat));
+	if (!combats.length) throw new Error(game.i18n.localize("MAELSTROM.combat.notInCompletedRound"));
+	const [first] = combats;
+	const choices = Object.fromEntries(combats.map(combat => [combat.id,
+		game.i18n.format("MAELSTROM.combat.encounterChoice", { scene: combat.scene?.name ?? "–", round: combat.round })]));
+	const data = await ask(game.i18n.localize("MAELSTROM.combat.processMissedRound"),
+		(combats.length > 1 ? select("combat",game.i18n.localize("MAELSTROM.combat.encounter"),choices,first.id) : "")
+		+ number("round",game.i18n.localize("MAELSTROM.combat.completedRound"),first.round-1,1,Math.max(...combats.map(c => c.round))-1)
 		+ game.i18n.localize("MAELSTROM.combat.correctionHint"));
-	if (data && +data.round < combat.round && +data.round > 0) return tick(actor,combat.id,+data.round);
+	if (!data) return;
+	const combat = combats.find(c => c.id === data.combat) ?? first;
+	const round = +data.round;
+	if (!(round > 0 && round < combat.round)) throw new Error(game.i18n.localize("MAELSTROM.combat.noCompletedRound"));
+	return tick(actor,combat.id,round);
 }

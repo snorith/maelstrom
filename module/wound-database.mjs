@@ -1,6 +1,13 @@
 import { WoundOperationError } from "./wound-operations.mjs";
+import { tokenWoundOverrides } from "./wound-journal.mjs";
 
 const attempts = new WeakMap();
+// Core copies the operation before _preCreate, so documents are matched by ID.
+const expected = new Map();
+
+/** Whether this pending journal item was proposed by createWoundRevision. */
+export const isExpectedRevision = (item) =>
+	expected.has(item.id) && expected.get(item.id) === item.flags?.maelstrom?.woundJournal?.request?.id;
 const installed = new WeakSet();
 
 /**
@@ -43,6 +50,7 @@ export async function createWoundRevision(actor, record) {
 	// Foundry 13.351/14.365 preserve this operation object through dispatch.
 	// Keep correlation out of serializable options and other modules' hooks.
 	const operation = { keepId: true, renderSheet: false };
+	expected.set(record._id, record.flags.maelstrom.woundJournal.request.id);
 	attempts.set(operation, {
 		id: record._id, requestId: record.flags.maelstrom.woundJournal.request.id, parentUuid: parent.uuid,
 		// Verified against both installed server versions; regression tests invoke
@@ -52,7 +60,10 @@ export async function createWoundRevision(actor, record) {
 	try {
 		const created = await actor.createEmbeddedDocuments("Item", [record], operation);
 		return created.some((item) => item.id === record._id);
-	} finally { attempts.delete(operation); }
+	} finally {
+		attempts.delete(operation);
+		expected.delete(record._id);
+	}
 }
 
 /** Read the legacy baseline from storage, never from a delayed client broadcast. */
@@ -83,9 +94,7 @@ export async function readWoundBaseline(actor) {
 	catch { throw new WoundOperationError("invalidState"); }
 	return {
 		baseline: { wounds: [...baseline.wounds], bloodloss: baseline.bloodloss },
-		overrides: delta ? {
-			wounds: Object.hasOwn(delta, "wounds"), bloodloss: Object.hasOwn(delta, "bloodloss"),
-			baseScopes: [`Actor.${actor.id}`, ...(source.items ?? []).map((item) => item.flags?.maelstrom?.woundJournal?.scope).filter(Boolean)]
-		} : undefined
+		overrides: token ? tokenWoundOverrides(tokenData.delta, actor.id, [`Actor.${actor.id}`,
+			...(source.items ?? []).map((item) => item.flags?.maelstrom?.woundJournal?.scope).filter(Boolean)]) : undefined
 	};
 }

@@ -6,12 +6,12 @@ import { combatOutcome, opposed, damageResult, conditionModifier, advanceRound, 
 import { canHeal, canonical, healDays, validEncounter } from "../module/encounter.mjs";
 import { readWoundJournal, nextWoundRevision, commitWoundRequest } from "../module/wound-journal.mjs";
 import { applyWoundOperation } from "../module/wound-operations.mjs";
-import { trackRounds, notifyStatus } from "../module/recovery-service.mjs";
+import { trackRounds, seedRounds, registerRoundTracking, notifyStatus } from "../module/recovery-service.mjs";
 
 const baseline = {wounds:Array(11).fill(0),bloodloss:0};
-function fixture() {
+function fixture(uuid = "Actor.test") {
 	const items = [];
-	const head = () => readWoundJournal(items,"Actor.test",baseline);
+	const head = () => readWoundJournal(items,uuid,baseline);
 	const op = (event,after) => ({type:"encounter",event,label:"Test",revision:head().history.last?.revision ?? 0,before:head().state,after});
 	const push = operation => {
 		const request = {id:String(items.length).padStart(16,"a"),senderId:"gm",operation};
@@ -107,10 +107,13 @@ test("round effects, bandaging order, duplicate linked combatants, repeat and re
 	assert.equal(push(op("round:fight:1",baseline)),"conflict");
 	const actor={uuid:"Actor.test",type:"character",items,system:{_source:{wounds:baseline}},applyWoundOperation:push};
 	globalThis.game={i18n,settings:{get:()=>true},users:{activeGM:{id:"gm"}},user:{id:"gm",isGM:true},socket:{connected:true}};
-	const combat={id:"fight",previous:{round:1},combatants:[{actor},{actor}]};
+	const combat={id:"fight",round:1,_source:{round:1},combatants:[{actor},{actor}]};
+	const advance=round=>{combat.round=round;return trackRounds(combat,{round});};
+	game.combats=[combat];
+	seedRounds();
+	await advance(2);
 	await trackRounds(combat,{round:2});
-	await trackRounds(combat,{round:2});
-	await trackRounds(combat,{round:0});
+	await advance(0);
 	assert.equal(items.length,3);
 	assert.deepEqual(items[2].flags.maelstrom.woundJournal.state,next);
 	const notices=[];
@@ -120,8 +123,9 @@ test("round effects, bandaging order, duplicate linked combatants, repeat and re
 	push(op("edit:bleed",{...baseline,bloodloss:1}));
 	for (const error of [new WoundOperationError("retryableWrite"),Object.assign(new WoundOperationError("conflict"),{notified:true})]) {
 		actor.applyWoundOperation=async()=>{throw error;};
-		combat.previous.round=2;
-		await trackRounds(combat,{round:3});
+		game.combats=[Object.assign(combat,{round:2,_source:{round:2}})];
+		seedRounds();
+		await advance(3);
 	}
 	assert.match(notices[0],/^Hero round 2: The wound change is awaiting confirmation/);
 	assert.match(notices[1],/^Hero round 2: check history and retry missed round\.$/);
@@ -221,4 +225,106 @@ test("status notices follow the sheet, including Domesday recovery to exactly EN
 	assert.deepEqual(apply(op("edit:d",wounds(22))),[]);
 	assert.deepEqual(apply(op("edit:e",wounds(5))),[]);
 	assert.deepEqual(apply(op("edit:f",wounds(21))),[]);
+});
+
+function roundFixture(count=1) {
+	const users={gm:{id:"gm",isGM:true}}, notices=[];
+	globalThis.game={i18n,settings:{get:()=>true},users:{activeGM:users.gm},user:users.gm,socket:{connected:true}};
+	globalThis.ui={notifications:{warn:text=>notices.push(text)}};
+	globalThis.foundry={utils:{escapeHTML:String}};
+	const actors=Array.from({length:count},(_,n)=>{
+		const uuid="Actor.test"+n, f=fixture(uuid);
+		f.push(f.op("edit:start",{...baseline,bloodloss:1}));
+		return {...f,name:"Hero"+n,uuid,type:"character",system:{_source:{wounds:baseline}},applyWoundOperation:async operation=>{
+			await new Promise(setImmediate);
+			assert.equal(f.push(operation),null);
+		}};
+	});
+	return {actors,notices};
+}
+
+test("deleting the last combatant on its turn processes the round it completed, once", async () => {
+	const {actors:[actor],notices}=roundFixture();
+	const hooks={};
+	globalThis.Hooks={on:(name,fn)=>{hooks[name]=fn;}};
+	registerRoundTracking();
+	const combat={id:"rollover",round:0,_source:{round:0},combatants:[{actor}]};
+	game.combats=new Map([[combat.id,combat]]);
+	hooks.createCombat(combat);
+	combat.round=1; hooks.updateCombat(combat,{round:1});
+	// Core's order: the hook, then setupTurns raises the round in memory only.
+	hooks.deleteCombatant({parent:combat});
+	combat.round++;
+	await new Promise(setImmediate); await new Promise(setImmediate);
+	assert.equal(actor.head().state.wounds[10],1);
+	// Core re-reads its source, rolls over again, then saves the same round.
+	hooks.createCombatant({parent:combat}); combat.round=1;
+	await new Promise(setImmediate);
+	combat.round=2; await hooks.updateCombat(combat,{round:2});
+	assert.equal(actor.head().state.wounds[10],1);
+	combat.round=3; await hooks.updateCombat(combat,{round:3});
+	assert.equal(actor.head().state.wounds[10],2);
+	assert.deepEqual(notices,[]);
+	combat._source.round=2; game.combats=[combat]; seedRounds();
+	assert.match(notices[0],/missing|history/i);
+});
+
+test("rapid rounds chain, and a change after the boundary is reported instead of ticked", async () => {
+	const {actors:[actor],notices}=roundFixture();
+	const combat={id:"rapid",round:1,_source:{round:1},combatants:[{actor}]};
+	game.combats=[combat]; seedRounds();
+	const advance=()=>{combat.round++;return trackRounds(combat,{round:combat.round});};
+	advance(); await advance();
+	assert.equal(actor.head().state.wounds[10],2);
+	assert.deepEqual(notices,[]);
+	const done=advance();
+	assert.equal(actor.push(actor.op("edit:late",{...actor.head().state,bloodloss:5})),null);
+	await done;
+	assert.equal(actor.head().state.wounds[10],2);
+	assert.match(notices[0],/Hero0 round 3: .*changed before the round/);
+});
+
+test("a GM handover gives one warning naming everyone left", async () => {
+	const {actors,notices}=roundFixture(3);
+	const combat={id:"handover",round:1,_source:{round:1},combatants:actors.map(actor=>({actor}))};
+	game.combats=[combat]; seedRounds();
+	combat.round=2;
+	const done=trackRounds(combat,{round:2});
+	game.users.activeGM={id:"other"};
+	await done;
+	assert.equal(notices.length,1);
+	assert.match(notices[0],/Hero0, Hero1, Hero2/);
+	assert.ok(actors.every(actor=>actor.items.length===1));
+});
+
+test("the Round button serves only combatants and can reach an encounter that is not in view", async () => {
+	const { manage } = await import("../module/apps/recovery.mjs");
+	const {actors:[actor]}=roundFixture();
+	const forms=[];
+	foundry.applications={api:{DialogV2:{wait:options=>{forms.push(options.content);return {round:"1",combat:"mine"};}}}};
+	const viewed={id:"viewed",round:4,combatants:[]};
+	game.combat=viewed; game.combats=[viewed];
+	await assert.rejects(manage(actor,"round"),/not in an encounter/);
+	game.combats.push({id:"mine",round:2,combatants:[{actor}]});
+	await manage(actor,"round");
+	assert.doesNotMatch(forms[0],/<select/);
+	assert.equal(actor.head().history.events.has("round:mine:1"),true);
+	game.combats.push({id:"other",round:3,combatants:[{actor}]});
+	await manage(actor,"round");
+	assert.match(forms[1],/<select name="combat"/);
+});
+
+test("saving unchanged injuries keeps Undo available", async () => {
+	const { manage } = await import("../module/apps/recovery.mjs");
+	const {actors:[actor]}=roundFixture(), infos=[];
+	ui.notifications.info=text=>infos.push(text);
+	actor.system.attributes={attack:{}};
+	const form={note:"",attribute:"all",modifier:"0",rounds:"0",remove:"",slot:"",stun:"0",bandage:"0",status:"normal"};
+	foundry.applications={api:{DialogV2:{wait:()=>form}}};
+	await manage(actor,"injury");
+	assert.equal(actor.items.length,1);
+	assert.equal(infos.length,1);
+	form.stun="1";
+	await manage(actor,"injury");
+	assert.equal(actor.head().state.encounter.stun,1);
 });

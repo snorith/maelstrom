@@ -78,7 +78,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 			wounds: new fields.SchemaField({
 				wounds: new fields.ArrayField(
 					new fields.NumberField({ required: true, nullable: true, initial: 0 }),
-					{ initial: Array(WOUND_SLOTS).fill(0) }
+					{ initial: () => Array(WOUND_SLOTS).fill(0) }
 				),
 				bloodloss: new fields.NumberField({ required: true, nullable: true, initial: 0 }),
 				injuries: new fields.StringField({ initial: "" }),
@@ -144,7 +144,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		// submits arrive the same way. Map by NUMERIC KEY, not Object.values, so a
 		// partial object (e.g. a macro updating slot 3 only) cannot shift values
 		// into the wrong slots.
-		if (source.wounds) {
+		if (source.wounds && typeof source.wounds === "object") {
 			if ("wounds" in source.wounds) {
 				const w = source.wounds.wounds;
 				if (w && typeof w === "object") {
@@ -169,7 +169,8 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		// template.json declared the key with a trailing colon; real data may
 		// carry either spelling (or a plain string from odd form states).
 		const typoLanguages = source["languages:"];
-		if (typoLanguages && typeof typoLanguages === "object" && typeof source.languages !== "object") {
+		if (typoLanguages && typeof typoLanguages === "object"
+			&& (!source.languages || typeof source.languages !== "object")) {
 			source.languages = typoLanguages;
 		}
 		if ("languages" in source && (typeof source.languages !== "object" || source.languages === null)) {
@@ -179,7 +180,7 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 		// Blank/null modifier → 0; anything else (including numeric strings) is
 		// left for NumberField casting — Number.isFinite("5") is false, so
 		// coercing here would destroy legitimate values.
-		if (source.initiative && "modifier" in source.initiative) {
+		if (source.initiative && typeof source.initiative === "object" && "modifier" in source.initiative) {
 			const mod = source.initiative.modifier;
 			if (mod === "" || mod === null || mod === undefined) source.initiative.modifier = 0;
 		}

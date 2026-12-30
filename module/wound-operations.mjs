@@ -13,7 +13,7 @@ export class WoundOperationError extends Error {
 }
 
 const finiteOrNull = (value) => value === null || (typeof value === "number" && Number.isFinite(value));
-const sameValue = (left, right) => (left ?? 0) === (right ?? 0);
+export const sameValue = (left, right) => (left ?? 0) === (right ?? 0);
 
 /** Reject malformed operations at the request boundary; never coerce wire data. */
 export function validateWoundOperation(operation) {

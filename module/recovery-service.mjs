@@ -1,5 +1,5 @@
 import { readWoundJournal, woundTotal, legacyTokenWoundOverrides } from "./wound-journal.mjs";
-import { woundStatus, actionErrorText } from "./wound-service.mjs";
+import { woundStatus, actionErrorText, isActiveGM } from "./wound-service.mjs";
 import { woundRequestId } from "./wound-ids.mjs";
 import { canonical } from "./encounter.mjs";
 import { advanceRound, healthStatus } from "./combat-rules.mjs";
@@ -23,41 +23,117 @@ export async function commit(actor, head, after, label, event = "edit:" + woundR
 	await actor.applyWoundOperation(operation);
 }
 
-export async function tick(actor, combatId, round) {
+const roundEvent = (combatId, round) => "round:" + combatId + ":" + round;
+/** The state after a round, or null if the round changes nothing. */
+function nextRound(state) {
+	const after = canonical(advanceRound(state));
+	return JSON.stringify(after) === JSON.stringify(state) ? null : after;
+}
+
+export async function tick(actor, combatId, round, head) {
 	if (woundStatus(actor) !== "ready") throw new Error(game.i18n.localize("MAELSTROM.combat.checkPendingWoundRequests"));
-	const head = headFor(actor);
-	const event = "round:" + combatId + ":" + round;
+	head ??= headFor(actor);
+	const event = roundEvent(combatId, round);
 	if (head.history.events.has(event)) return;
-	const after = canonical(advanceRound(head.state));
-	if (JSON.stringify(after) === JSON.stringify(head.state)) return;
+	const after = nextRound(head.state);
+	if (!after) return;
 	await commit(actor,head,after,game.i18n.format("MAELSTROM.combat.completedRoundLabel", { round }),event);
 }
 
+const roundWarning = key => ui.notifications.warn(game.i18n.localize(key),{permanent:true});
+/** Last round seen in each combat. Every client keeps this, so a new active GM can continue. */
+const observed = new Map();
+/** Unfinished round job per actor: the next boundary starts from its result. */
+const planned = new Map();
 let queue = Promise.resolve();
-export function trackRounds(combat, changes) {
-	if (!autoRoundsEnabled() || game.users.activeGM?.id !== game.user.id
-		|| !Object.hasOwn(changes,"round")) return;
-	const previous = combat.previous?.round;
-	if (changes.round > 1 && !(previous > 0)) return ui.notifications.warn(game.i18n.localize("MAELSTROM.combat.missingRoundHistoryReviewMissedRounds"),{permanent:true});
-	if (!(previous > 0 && changes.round > previous)) return;
-	if (changes.round !== previous + 1) return ui.notifications.warn(game.i18n.localize("MAELSTROM.combat.roundJump"),{permanent:true});
+
+/** Commit a round exactly as it stood at the boundary, or not at all. */
+async function runRound({ actor, combatId, round, event, before, error }) {
+	if (error) throw error;
+	const head = headFor(actor);
+	if (head.history.events.has(event)) return;
+	if (JSON.stringify(head.state) !== JSON.stringify(before)) throw new Error(game.i18n.localize("MAELSTROM.combat.roundStateChanged"));
+	await tick(actor,combatId,round,head);
+}
+
+function planRound(actor, combatId, round) {
+	const event = roundEvent(combatId, round);
+	const job = { actor, combatId, round, event };
+	try {
+		const head = headFor(actor);
+		if (head.history.events.has(event)) return null;
+		const earlier = planned.get(actor.uuid);
+		job.before = earlier?.after && !head.history.events.has(earlier.event) ? earlier.after : head.state;
+		job.after = nextRound(job.before);
+		if (!job.after) return null;
+	} catch (error) { job.error = error; }
+	planned.set(actor.uuid,job);
+	return job;
+}
+
+/**
+ * Process the round just completed, from the combat's live round rather than
+ * combat.previous: deleting the last combatant on its turn rolls the round over
+ * in memory without any combat update.
+ */
+export function trackRounds(combat, changes = {}) {
+	const round = combat.round;
+	const previous = observed.get(combat.id);
+	// Core can fall back to its stored round while rebuilding turns. Only a
+	// recorded round change is a rewind.
+	if (round === previous || (round < previous && !Object.hasOwn(changes,"round"))) return;
+	observed.set(combat.id,round);
+	if (!autoRoundsEnabled() || !isActiveGM()) return;
+	if (!previous) {
+		if (round > 1) roundWarning("MAELSTROM.combat.missingRoundHistoryReviewMissedRounds");
+		return;
+	}
+	if (round < previous) return;
+	if (round !== previous + 1) return roundWarning("MAELSTROM.combat.roundJump");
 	const actors = new Map();
 	for (const c of combat.combatants) if (c.actor?.type === "character") actors.set(c.actor.uuid,c.actor);
+	const jobs = Array.from(actors.values(), actor => planRound(actor,combat.id,previous)).filter(Boolean);
 	queue = queue.then(async () => {
-		for (const actor of actors.values()) {
-			try {
-				if (game.users.activeGM?.id !== game.user.id) throw new Error(game.i18n.localize("MAELSTROM.combat.gmChanged"));
-				await tick(actor,combat.id,previous);
-			} catch (error) {
+		for (const [index, job] of jobs.entries()) {
+			if (!isActiveGM()) {
+				const names = jobs.slice(index).map(({ actor }) => actor.name).join(", ");
+				ui.notifications.warn(game.i18n.format("MAELSTROM.combat.roundHandover",
+					{ round: previous, names: escapeHTML(names) }),{permanent:true});
+				break;
+			}
+			try { await runRound(job); }
+			catch (error) {
 				// An unconfirmed write retries itself. Anything else needs the GM.
 				const advice = error.code === "retryableWrite" ? "" : game.i18n.localize("MAELSTROM.combat.retryMissedRound");
 				const details = [advice, error.notified ? "" : actionErrorText(error)].filter(Boolean).join(" ");
 				ui.notifications.warn(game.i18n.format("MAELSTROM.combat.roundFailed",
-					{ name: escapeHTML(actor.name), round: previous, details }),{permanent:true});
+					{ name: escapeHTML(job.actor.name), round: previous, details }),{permanent:true});
 			}
 		}
+		for (const job of jobs) if (planned.get(job.actor.uuid) === job) planned.delete(job.actor.uuid);
 	});
 	return queue;
+}
+
+export function registerRoundTracking() {
+	// Core updates the turn order just after these hooks, in the same task.
+	const afterTurns = combatant => queueMicrotask(() => {
+		if (combatant.parent && game.combats.has(combatant.parent.id)) trackRounds(combatant.parent);
+	});
+	for (const event of ["createCombatant","updateCombatant","deleteCombatant"]) Hooks.on(event,afterTurns);
+	Hooks.on("createCombat",combat => observed.set(combat.id,combat.round));
+	Hooks.on("updateCombat",trackRounds);
+	Hooks.on("deleteCombat",combat => observed.delete(combat.id));
+}
+
+/** Start from the rounds already in play. An unsaved rollover may not have been processed. */
+export function seedRounds() {
+	let unsaved = false;
+	for (const combat of game.combats) {
+		observed.set(combat.id,combat.round);
+		unsaved ||= combat.round > combat._source.round && combat._source.round > 0;
+	}
+	if (unsaved && autoRoundsEnabled() && isActiveGM()) roundWarning("MAELSTROM.combat.missingRoundHistoryReviewMissedRounds");
 }
 
 // The item creation broadcast reaches each owner, including players who

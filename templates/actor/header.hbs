@@ -13,6 +13,7 @@
 				aria-label="{{localize 'MAELSTROM.combat.openCombatDesk'}}"><i class="fas fa-khanda" aria-hidden="true"></i></button>
 			{{/if}}
 		</div>
+		{{#unless limited}}
 		<div class="grid grid-2col">
 			<div class="info-grid-form">
 				<label class="resource-label" for="system.age">{{localize "MAELSTROM.character.age.label"}}</label>
@@ -42,5 +43,6 @@
 				<input type="text" name="system.money.amount" value="{{system.money.amount}}"/>
 			</div>
 		</div>
+		{{/unless}}
 	</div>
 </header>

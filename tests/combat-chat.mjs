@@ -91,6 +91,8 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	first.flags.maelstrom.exchange.outcome="criticalsuccess";
 	await button(second).click();
 	assert.match(warnings.pop(),/Roll or target changed/);
+	first.flags.maelstrom.exchange.outcome="forged";
+	assert.equal(button(second),undefined,"an unknown outcome is refused before any rules lookup");
 	first.flags.maelstrom.exchange.outcome="success";
 	target.system.attributes.defence.current=40;
 	dialogs.push(false);
@@ -173,4 +175,38 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	assert.equal(source.items.length,1);
 	assert.equal(source.items[0].flags.maelstrom.woundJournal.state.wounds[0],10);
 	assert.equal(dice.length,0);
+
+	// Undoing the parent while the counter's dialogs are open must stop the counter.
+	const undo=()=>{
+		const {items,uuid}=target, head=readWoundJournal(items,uuid,baseline), last=head.history.last;
+		items.push(nextWoundRevision(head,{id:"undo-parent-request",senderId:"gm",operation:{type:"encounter",
+			event:"undo:"+last.revision,revision:last.revision,before:head.state,after:last.before,label:"Undo"}}));
+	};
+	const recorded=source.items.splice(0);
+	const wait=foundry.applications.api.DialogV2.wait;
+	const countdown=steps=>{foundry.applications.api.DialogV2.wait=async options=>{ if (!--steps) undo(); return wait(options); };};
+	dialogs.push({}, {formula:"3d6",armour:"2"},{damage:"10",bleed:"1",stun:"0"});
+	dice.push(12);
+	countdown(3);
+	await button(free).click();
+	assert.match(warnings.pop(),/no confirmed parent/);
+	assert.equal(source.items.length,0);
+	target.items.pop();
+	// An undo landing during the write itself is reported.
+	foundry.applications.api.DialogV2.wait=wait;
+	const record=source.applyWoundOperation;
+	source.applyWoundOperation=async function (operation) { await record.call(this,operation); undo(); };
+	dialogs.push({}, {formula:"3d6",armour:"2"},{damage:"10",bleed:"1",stun:"0"});
+	dice.push(12);
+	await button(free).click();
+	assert.match(warnings.pop(),/Undo the counterattack on a as well/);
+	assert.equal(source.items.length,recorded.length);
+
+	// The card explains a target held at zero.
+	target.system.attributes.attack.current=-20;
+	target.isOwner || (game.user=gm);
+	dice.push(50);
+	game.user.targets=[{document:sourceToken}];
+	dialogs.push({kind:"sharp",route:"hand",mode:"public",situation:"0"});
+	assert.match((await attack(target,shield)).flavor,/rolls use a minimum target of 0/);
 });
