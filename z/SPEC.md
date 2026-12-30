@@ -54,11 +54,12 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
       from above it. Encounter flags `down` and `dead` force either status. Status
       notices use the same rule
 
-### 1.3 Attribute roll (`rollAttribute(attributeName, modifiers=[], itemName='')`)
+### 1.3 Attribute roll (`rollAttribute(attributeName, { modifiers=[], itemName='', quick=false })`)
 
 - [ ] If attribute ∈ physical set {attack, missile, defence, speed, agility} and
       `armour.penalty` is finite and ≠ 0: prepend penalty to modifiers
-- [ ] Open modifiers dialog (see §5). Cancel (button or close) aborts with no roll
+- [ ] Open modifiers dialog (see §5). Cancel (button or close) aborts with no roll.
+      `quick` (Shift-click) skips the dialog
 - [ ] Dialog modifier appended; non-finite modifiers filtered out; attribute `current`
       prepended → target = sum of all; **floor at 0** if negative
 - [ ] Roll `1d100`

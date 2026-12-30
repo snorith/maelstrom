@@ -1,4 +1,4 @@
-Status: reviewed implementation · rev 9 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High, Codex Terra, Claude Opus 5.6 · verification: 88 tests passed on Foundry 14.365 and 13.351, live QA pending
+Status: reviewed implementation · rev 10 · reviewers: Droid Sonnet 5.5, Droid GLM 5.3, Devin SWE-2 High, Codex Terra, Claude Opus 5.6 · verification: 90 tests passed on Foundry 14.365 and 13.351, live QA pending
 
 # Combat and recovery
 
@@ -101,3 +101,12 @@ Seventeen findings (10 P2, 7 P3) from a review supplied without the reviewer's n
 - 1, rejected. Core sends delta requests to the ActorDelta, but EmbeddedCollectionDelta.createDocument sets the item's parent to the synthetic actor. Running that method from both installed versions returned the synthetic actor. Item hooks therefore already match entry.scope and the desk's actor.
 - 3, partly folded. Healing is now offered only when a non-excluded wound is above 0, and downtime uses the same test. Blank slots still become 0 inside healStep: stored revisions replay through it and are compared exactly, so preserving blanks would make existing histories invalid. A test covers such a history. The macro API is not gated.
 - 5, partly folded. Core catches hook errors, so the drop logged an error and then created core's sheet shortcut. The lookup is now non-strict, which removes the error and keeps the sheet shortcut. Roll shortcuts for items inside compendium actors remain unsupported, since the hook must answer before such an item can be loaded.
+
+### Second pasted review, rev 10
+
+Five findings (1 P2, 4 P3), reviewer not named, against 43d5588.
+
+- Truncated language keys, folded. Comparing each new combat key with its text found 11 cut short. Those were renamed, along with one containing a literal 0 and one near duplicate. The keys were never on develop, so no released key changed.
+- Combat Desk button, folded with a correction. Core disables every form button on a sheet the viewer cannot edit, in 14.365 and 13.351, so observers saw a disabled button rather than an enabled one. The button now appears only for owners, the same test the desk uses.
+- Attribute drag markers, folded. They appear only on editable sheets, so observers no longer get a grab cursor.
+- CLAUDE.md edition note and the SPEC 1.3 signature, folded.

@@ -19,12 +19,12 @@
 				{{#each attributeRows}}
 					<tr>
 						<td class="left-align-text">
-							<label class="resource-label" data-tooltip="{{this.detailLabel}}" data-drag-kind="attribute" data-drag-key="{{this.key}}">{{this.nameLabel}}</label>
+							<label class="resource-label" data-tooltip="{{this.detailLabel}}"{{#if ../editable}} data-drag-kind="attribute" data-drag-key="{{this.key}}"{{/if}}>{{this.nameLabel}}</label>
 						</td>
 						<td><input type="number" name="{{this.baseName}}.orig" value="{{this.orig}}"/></td>
 						<td>
 							<a class="item-control" data-action="rollAttribute" data-attribute="{{this.key}}"
-								data-drag-kind="attribute" data-drag-key="{{this.key}}"
+								{{#if ../editable}}data-drag-kind="attribute" data-drag-key="{{this.key}}"{{/if}}
 								data-tooltip="{{this.rollLabel}}"><i class="fas fa-dice"></i></a>
 						</td>
 						<td><input type="number" name="{{this.baseName}}.temp" value="{{this.temp}}"/></td>

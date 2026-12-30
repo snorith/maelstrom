@@ -122,8 +122,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   derived fields (`attributes.*.current`, `hp.*`) are recomputed in data
   preparation so they are not AE-targetable.
 - `lang/en.json`: add keys, never repurpose existing ones.
-- Game flavour (world setting `characterSheet`: 1 Domesday / 2 Gothic / 3 Rome) only
-  swaps the Favour/Renown label today, but keep new flavour logic keyed on it.
+- Game flavour (world setting `characterSheet`: 1 Domesday / 2 Gothic / 3 Rome)
+  selects combat outcomes, damage and recovery rules as well as the Favour/Renown
+  label. Read it through `edition()` and keep new flavour logic keyed on it.
 - The Arion Games trademark/legal text (module header, settings hint, README) must be
   preserved verbatim **per location as inherited from v0.3.3** — the README's public
   wording has always differed slightly from the module header; that divergence is

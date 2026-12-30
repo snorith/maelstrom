@@ -17,7 +17,7 @@ export function headFor(actor, through = Infinity) {
 }
 
 export async function commit(actor, head, after, label, event = "edit:" + woundRequestId(), extra = {}) {
-	if (!game.user.isGM || woundStatus(actor) !== "ready") throw new Error(game.i18n.localize("MAELSTROM.combat.checkGmConnectionAndPendingWoundRequests"));
+	if (!game.user.isGM || woundStatus(actor) !== "ready") throw new Error(game.i18n.localize("MAELSTROM.combat.woundsUnavailable"));
 	const operation = { type:"encounter", event, revision:head.history.last?.revision ?? 0,
 		before:head.state, after:canonical(after), label, ...extra };
 	await actor.applyWoundOperation(operation);
@@ -40,7 +40,7 @@ export function trackRounds(combat, changes) {
 	const previous = combat.previous?.round;
 	if (changes.round > 1 && !(previous > 0)) return ui.notifications.warn(game.i18n.localize("MAELSTROM.combat.missingRoundHistoryReviewMissedRounds"),{permanent:true});
 	if (!(previous > 0 && changes.round > previous)) return;
-	if (changes.round !== previous + 1) return ui.notifications.warn(game.i18n.localize("MAELSTROM.combat.roundJumpReviewEachAffectedActorAnd"),{permanent:true});
+	if (changes.round !== previous + 1) return ui.notifications.warn(game.i18n.localize("MAELSTROM.combat.roundJump"),{permanent:true});
 	const actors = new Map();
 	for (const c of combat.combatants) if (c.actor?.type === "character") actors.set(c.actor.uuid,c.actor);
 	queue = queue.then(async () => {

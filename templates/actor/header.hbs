@@ -6,10 +6,12 @@
 			<h1 class="char-name">
 				<input name="name" type="text" value="{{actor.name}}" placeholder="{{localize 'Name'}}"/>
 			</h1>
-			{{!-- Compact combat/NPC desk (handler supplied by the actor sheet) --}}
+			{{!-- Compact combat/NPC desk. Only owners can open it. --}}
+			{{#if canOpenDesk}}
 			<button type="button" class="combat-desk-button" data-action="combatDesk"
-				data-tooltip="{{localize 'MAELSTROM.combat.combatDeskStatusWoundsWeaponsAndCombat'}}"
+				data-tooltip="{{localize 'MAELSTROM.combat.deskTooltip'}}"
 				aria-label="{{localize 'MAELSTROM.combat.openCombatDesk'}}"><i class="fas fa-khanda" aria-hidden="true"></i></button>
+			{{/if}}
 		</div>
 		<div class="grid grid-2col">
 			<div class="info-grid-form">

@@ -74,7 +74,7 @@ function binding(message) {
 	if (typeof f.free !== "boolean" || typeof f.missile !== "boolean"
 		|| !f.source || !f.token || !source || source.documentName !== "Actor" || token?.documentName !== "Token" || !target || target.uuid !== f.target
 		|| !owner(source,message.author) || weapon?.type !== "weapon" || weapon.system.damage !== f.formula
-		|| !Object.hasOwn(attackKinds(edition()),f.kind)) throw new Error(game.i18n.localize("MAELSTROM.combat.targetWeaponOrPermissionsChangedMakeA"));
+		|| !Object.hasOwn(attackKinds(edition()),f.kind)) throw new Error(game.i18n.localize("MAELSTROM.combat.staleAttack"));
 	return {source,target,weapon,f};
 }
 
@@ -171,7 +171,7 @@ function verifyCheck(message, actor, defending) {
 	const target = targetNumber(actor,attribute,item,defending,f.situation);
 	const automatic = defending && (actor.system.isUnconscious || actor.system.isDead);
 	const outcome = automatic ? "criticalfail" : combatOutcome(roll.total,target.total,edition());
-	if (outcome !== f.outcome || f.threshold !== target.total) throw new Error(game.i18n.localize("MAELSTROM.combat.rollOrTargetChangedRequestAFresh"));
+	if (outcome !== f.outcome || f.threshold !== target.total) throw new Error(game.i18n.localize("MAELSTROM.combat.staleRoll"));
 	return `<p>${escapeHTML(item?.name ?? game.i18n.localize("MAELSTROM.combat.unarmed"))} · ${escapeHTML(game.i18n.format("MAELSTROM.combat.rollAgainst", { roll: roll.total, target: target.total }))}</p>${renderTermsHTML(target)}`;
 }
 
@@ -229,7 +229,7 @@ async function resolve(message, reply) {
 		const movement = free && f.missile && edition() === 2;
 		const tokens = source.getActiveTokens(false,true).filter(t => t.actor?.uuid === source.uuid);
 		const data = await ask(game.i18n.localize("MAELSTROM.combat.combatResult"),summary + escapeHTML(note) +
-			(result === "bonus" ? game.i18n.localize("MAELSTROM.combat.defenderGains10OnTheNextAttack") : "")
+			(result === "bonus" ? game.i18n.localize("MAELSTROM.combat.defenderBonus") : "")
 			+ (movement ? game.i18n.localize("MAELSTROM.combat.defenderMayMoveHalfSpeed") : free ? select("counter",game.i18n.localize("MAELSTROM.combat.optionalFreeAttack"),{"":game.i18n.localize("MAELSTROM.combat.decline"),...choices(target)},"")
 			+ select("token",game.i18n.localize("MAELSTROM.combat.counterattackTarget"),Object.fromEntries(tokens.map(t => [t.uuid,t.name]))) : "")
 			+ (note ? "<p>" + escapeHTML(game.i18n.localize("MAELSTROM.combat.resolveFumble")) + "</p>" : ""),game.i18n.localize("MAELSTROM.combat.acknowledge"));
@@ -238,7 +238,7 @@ async function resolve(message, reply) {
 		let extra = {};
 		if (data.counter && free && !movement) {
 			const token = tokens.find(t => t.uuid === data.token);
-			if (!token) throw new Error(game.i18n.localize("MAELSTROM.combat.noAttackerTokenResolveTheFreeAttack"));
+			if (!token) throw new Error(game.i18n.localize("MAELSTROM.combat.noAttackerToken"));
 			const counter = await attack(target,target.items.get(data.counter),{token,mode,parent:message});
 			if (!counter?.id) return;
 			extra = {counter:counter.id};
@@ -268,7 +268,7 @@ async function applyHit(target,head,message,outcome,note,undo,ensureCurrent) {
 	const data = await ask(undo ? game.i18n.localize("MAELSTROM.combat.correctAttack") : game.i18n.format("MAELSTROM.combat.applyTo", { name: target.name }),
 		number("damage",game.i18n.localize("MAELSTROM.combat.newWoundAfterArmour"),outcome.damage)
 		+ number("bleed",game.i18n.localize("MAELSTROM.combat.additionalBloodLossPerRound"),outcome.bleed)
-		+ number("stun",game.i18n.localize("MAELSTROM.combat.stunBoundaries2RestOfThisRound"),outcome.stun)
+		+ number("stun",game.i18n.localize("MAELSTROM.combat.stunRounds"),outcome.stun)
 		+ '<label><input type="checkbox" name="dead">' + escapeHTML(game.i18n.localize("MAELSTROM.combat.fatalResult")) + "</label>" + injuryFields(target,note),game.i18n.localize("MAELSTROM.combat.confirm"));
 	if (!data) return;
 	if (binding(message).target.uuid !== target.uuid) throw new Error(game.i18n.localize("MAELSTROM.combat.targetChanged"));

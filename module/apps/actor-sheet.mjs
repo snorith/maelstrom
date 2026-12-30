@@ -192,6 +192,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		context.fields = system.schema.fields;
 		context.editable = this.isEditable;
 		context.notEditable = !this.isEditable;
+		context.canOpenDesk = actor.isOwner;
 		context.woundPending = status === "pending";
 		context.woundBlocked = status === "blocked";
 		context.woundUnavailable = !["ready", "pending", "blocked"].includes(status);

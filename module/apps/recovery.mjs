@@ -73,7 +73,7 @@ function journal(head) {
 export function injuryFields(actor, suggestion = "") {
 	return `<label>${escapeHTML(game.i18n.localize("MAELSTROM.combat.injuryOrEffect"))}<input name="note" data-maxlength="240" value="${escapeHTML(suggestion)}"></label>`
 		+ select("attribute",game.i18n.localize("MAELSTROM.combat.appliesTo"),Object.fromEntries(["all", ...Object.keys(actor.system.attributes)].map(k => [k,conditionTarget(k)])))
-		+ number("modifier",game.i18n.localize("MAELSTROM.combat.rollModifier"),0,-1000,1000) + number("rounds",game.i18n.localize("MAELSTROM.combat.roundBoundariesUntilExpiry0UntilTreated"));
+		+ number("modifier",game.i18n.localize("MAELSTROM.combat.rollModifier"),0,-1000,1000) + number("rounds",game.i18n.localize("MAELSTROM.combat.conditionRounds"));
 }
 
 export function addCondition(e, data) {
@@ -138,12 +138,12 @@ async function undo(actor, head) {
 
 async function correction(actor, head) {
 	const last = head.history.last;
-	if (last?.kind !== "undo" || !last.root) throw new Error(game.i18n.localize("MAELSTROM.combat.undoTheAttackFirstAnInterveningSuccessful"));
+	if (last?.kind !== "undo" || !last.root) throw new Error(game.i18n.localize("MAELSTROM.combat.correctionBlocked"));
 	return game.maelstrom.correct(actor,head,last);
 }
 
 async function bandage(actor, head, next, e) {
-	if (!(next.bloodloss > 0) || e.bandage) throw new Error(game.i18n.localize("MAELSTROM.combat.requiresAnUntreatedBleedAndNoBandage"));
+	if (!(next.bloodloss > 0) || e.bandage) throw new Error(game.i18n.localize("MAELSTROM.combat.cannotBandage"));
 	const data = await ask(game.i18n.localize("MAELSTROM.combat.bandageOneBleedingWound"),select("training",game.i18n.localize("MAELSTROM.combat.treatment"),{
 		trained:edition() === 2 ? game.i18n.localize("MAELSTROM.combat.medicineOrSurgery") : game.i18n.localize("MAELSTROM.combat.medicine"), untrained:game.i18n.localize("MAELSTROM.combat.untrained")
 	}) + (edition() === 3 ? '<label><input type="checkbox" name="save">' + escapeHTML(game.i18n.localize("MAELSTROM.combat.untrainedSavePassed")) + "</label>" : ""));
@@ -154,7 +154,7 @@ async function bandage(actor, head, next, e) {
 }
 
 async function downtime(actor, head, next) {
-	if (!canRest(next) || actor.system.isDead) throw new Error(game.i18n.localize("MAELSTROM.combat.resolveBleedingRoundEffectsAndDeathBefore"));
+	if (!canRest(next) || actor.system.isDead) throw new Error(game.i18n.localize("MAELSTROM.combat.cannotRest"));
 	const data = await ask(game.i18n.localize("MAELSTROM.combat.downtime"),number("days",game.i18n.localize("MAELSTROM.combat.elapsedDays"),1,1,3660)
 		+ '<label><input type="checkbox" name="rest" checked>' + escapeHTML(game.i18n.localize("MAELSTROM.combat.resting"))
 		+ '</label><label><input type="checkbox" name="care">' + escapeHTML(game.i18n.localize("MAELSTROM.combat.dailyCare")) + "</label>");
@@ -172,6 +172,6 @@ async function processRound(actor) {
 	const combat = game.combat;
 	if (!(combat?.round > 1)) throw new Error(game.i18n.localize("MAELSTROM.combat.noCompletedRound"));
 	const data = await ask(game.i18n.localize("MAELSTROM.combat.processMissedRound"),number("round",game.i18n.localize("MAELSTROM.combat.completedRound"),combat.round-1,1,combat.round-1)
-		+ game.i18n.localize("MAELSTROM.combat.appliesToTheCurrentWoundProfileCheck"));
+		+ game.i18n.localize("MAELSTROM.combat.correctionHint"));
 	if (data && +data.round < combat.round && +data.round > 0) return tick(actor,combat.id,+data.round);
 }
