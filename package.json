@@ -1,7 +1,7 @@
 {
 	"private": true,
 	"name": "maelstrom",
-	"version": "1.0.0",
+	"version": "1.1.0",
 	"description": "Fan contributed support for Maelstrom Domesday / Gothic / Rome in FoundryVTT",
 	"author": "snorith (Stephen Smith)",
 	"license": "MIT",
