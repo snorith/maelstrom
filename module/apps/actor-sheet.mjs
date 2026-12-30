@@ -199,7 +199,11 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		});
 		this.#lastBiographySave = biography.saving = saving;
 		saving.catch((error) => {
+			// A later save from the same editor holds newer text and reports its own result.
+			if (biography.saving) return;
 			biography.unsent = true;
+			// An editor opened again before the failure holds this text, which must still count as an edit.
+			biography.opened = undefined;
 			// The editor that held the text is gone once the sheet has closed.
 			const kept = this.rendered && this.#biography === biography;
 			console.error("Maelstrom | Could not save the biography", error, ...(kept ? [] : [text]));

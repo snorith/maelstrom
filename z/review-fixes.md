@@ -144,3 +144,9 @@ Fixed: saving failed biography text again unchanged did nothing. Added a test fo
 Cleanup applied: shared blank-equals-zero comparison and active-GM check, one predicate for a stored repair,
 and no GM rule inside `untilDisconnect`. Skipped as not worth the change: an early exit in the Limited
 view's context, moving the epoch helpers and the repair-button rule, and tidying older call sites.
+
+## Readiness review (Opus, both cores)
+Not ready, one defect: a failed save could not be retried from an editor opened again before the failure
+arrived. Fixed, with a test. Also fixed: a failure message for a save that a newer, successful one replaced.
+Second verdict: ready. Accepted limit: if the connection drops with two biography saves waiting and does not
+come back, core leaves the page and that text is lost with only core's connection messages.

@@ -364,6 +364,32 @@ test("the biography is saved alone, once, and never silently over someone else's
 	listeners.close({ target: editor });
 	await settle();
 	assert.equal(updates.filter((text) => text.endsWith("lost reply")).length, 1);
+	// Opened again before the failure arrived, then saved as it was.
+	let failSave;
+	const stall = () => new Promise((resolve, reject) => { failSave = () => reject(new Error("failed")); });
+	console.error = () => {};
+	warnings.length = 0;
+	sheet.actor.update = stall;
+	await save("stalled");
+	open("stalled");
+	failSave();
+	await settle();
+	assert.equal(warnings.length, 1);
+	sheet.actor.update = update;
+	listeners.close({ target: editor });
+	await settle();
+	assert.equal(updates.at(-1), "theirs<hr>stalled", "a retry works in an editor opened before the failure");
+	// The first of two saves fails while the second waits: only the second counts.
+	warnings.length = 0;
+	sheet.actor.update = stall;
+	await save("older");
+	await save("newer");
+	sheet.actor.update = update;
+	failSave();
+	await settle(); await settle();
+	console.error = log;
+	assert.equal(warnings.length, 0, "no failure is reported when newer text was saved");
+	assert.equal(updates.at(-1), "theirs<hr>newer");
 	answer = "mine";
 	sheet.actor.system.biography = "theirs 2";
 	await save("mine 3");
