@@ -159,8 +159,13 @@ test("a repaired token does not take the base actor's wounds or conditions", asy
 	const update = stripped.update;
 	stripped.update = (data, options) => update(data, { ...options, diff: true });
 	const count = [...stripped.items].length;
-	await assert.rejects(service.repairWoundJournal(stripped), { code: "connectionLost" });
+	await assert.rejects(service.repairWoundJournal(stripped), { code: "repairNotStored" });
 	assert.equal([...stripped.items].length, count, "nothing is deleted until the token holds its own numbers");
+	const vetoed = makeActor("Actor.vetoed");
+	vetoed.add(record(vetoed, 7)); vetoed.add(record(vetoed, 8)).flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	vetoed.update = async () => {};
+	await assert.rejects(service.repairWoundJournal(vetoed), { code: "repairNotStored" });
+	assert.equal([...vetoed.items].length, 2);
 });
 
 test("a reply lost with the connection does not block the character", async () => {

@@ -2,6 +2,7 @@
   "MAELSTROM.wounds.coordinator.unsupportedActor": "Wounds cannot be changed on a character in a compendium. Import the character first.",
   "MAELSTROM.wounds.coordinator.historyReset": "The GM repaired this character's wound history after you made this change, so it was not applied. Check the current wounds and make it again if it is still needed.",
   "MAELSTROM.wounds.coordinator.connectionLost": "The connection was lost before this finished. If Repair history is still offered, run it again. It is safe to repeat.",
+  "MAELSTROM.wounds.coordinator.repairNotStored": "The repaired wounds were not stored, so nothing was deleted. Another module may have refused the change. Try again.",
   "MAELSTROM.wounds.coordinator.repairBase": "This token inherits its wound history from its base character. Repair the base character first.",
   "MAELSTROM.wounds.coordinator.unavailable": "Wound editing needs a connected GM.",
   "MAELSTROM.wounds.journal.repairConfirm": "This deletes the unreadable wound history and keeps the last readable wounds. Undo history, conditions, stun, bandages and healing exclusions are lost. Unconfirmed changes made earlier will not be applied.",

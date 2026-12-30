@@ -9,7 +9,6 @@ import {
 import { describeTarget } from "../roll-target.mjs";
 import { getRollModifiers } from "../apps/modifiers-dialog.mjs";
 import { INITIATIVE_FORMULA } from "../constants.mjs";
-import { journalEntry, isUneditedRepairedToken } from "../wound-journal.mjs";
 
 function mergeIndexedWounds(data, current) {
 	if (!Array.isArray(current)) return data;
@@ -67,15 +66,6 @@ export class MaelstromActor extends Actor {
 		const current = source?.system?.wounds?.wounds;
 		if (options.partial) data = mergeIndexedWounds(data, current);
 		return super.cleanData(data, options, state);
-	}
-
-	/** A repaired token no longer follows its base actor, so an actor made from it must not either. */
-	async _preCreate(data, options, user) {
-		if (await super._preCreate(data, options, user) === false) return false;
-		if (isUneditedRepairedToken(this._source)) {
-			this.updateSource({ items: this._source.items.filter((item) => !journalEntry(item)) }, { recursive: false });
-			this.updateSource({ "flags.maelstrom.woundEpoch": null });
-		}
 	}
 
 	/**

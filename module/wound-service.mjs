@@ -122,7 +122,7 @@ function enqueue(actor, task) {
  * would block the actor's queue. There is no time limit: while connected, a
  * deletion that is only slow could otherwise land on later records that reuse its IDs.
  */
-async function untilDisconnect(task) {
+export async function untilDisconnect(task) {
 	const { signal } = connection;
 	const lost = Promise.withResolvers();
 	const cancel = () => lost.reject(codeError("connectionLost"));
@@ -148,6 +148,16 @@ export function woundRepairPlan(actor) {
 }
 
 /**
+ * Give a repaired token a first record of its own, which changes nothing. Data
+ * copied from the token then carries its wounds, not only its base actor's.
+ */
+async function startTokenHistory(actor, { bloodloss }) {
+	const operation = { type: "setBleedingCount", expectedValue: bloodloss, value: bloodloss };
+	try { await commitAttempt(actor, { id: woundRequestId(), senderId: game.user.id, operation }, epochOf(actor), connection.signal); }
+	catch (error) { console.warn("Maelstrom | The repaired token has no record of its own yet", error); }
+}
+
+/**
  * Replace an unreadable history with its last readable numbers. The numbers and
  * the new epoch are stored first: if deletion is then interrupted the history is
  * still invalid, and running the repair again gives the same result.
@@ -161,17 +171,20 @@ export function repairWoundJournal(actor) {
 		if (state) {
 			// Without diff:false core omits numbers that match the base actor's, and
 			// the token would inherit the base actor's wounds instead.
+			const epoch = repairEpoch(actor, woundRequestId());
 			await actor.update({
 				"system.wounds.wounds": state.wounds, "system.wounds.bloodloss": state.bloodloss,
-				[`flags.${SYSTEM_ID}.woundEpoch`]: repairEpoch(actor, woundRequestId())
+				[`flags.${SYSTEM_ID}.woundEpoch`]: epoch
 			}, { maelstromRepair: true, diff: false });
+			// Core also returns normally when a hook refuses the update.
 			const stored = legacyTokenWoundOverrides(actor);
-			if (stored && !(stored.repaired && stored.wounds && stored.bloodloss)) throw codeError("connectionLost");
+			if (epochOf(actor) !== epoch || (stored && !(stored.wounds && stored.bloodloss))) throw codeError("repairNotStored");
 		}
 		check();
 		await actor.deleteEmbeddedDocuments("Item", records.map((item) => item._id), { maelstromRepair: true });
 		changed(actor);
 		if (actor.system.woundJournalError) throw codeError("invalidJournal");
+		if (state && actor.parent) await startTokenHistory(actor, state);
 		return true;
 	}));
 }

@@ -1,4 +1,4 @@
-Status: plan · rev 2 (reviewed, implementing)
+Status: implemented and reviewed · rev 2
 
 # Whole-repo review fixes (v1.1.0)
 
@@ -124,3 +124,11 @@ Sheet and desk (Opus, real sheet and core in a browser, both versions): six find
 5. v13's ownership dialog did not close the desk. 6. Text sent late carried the whole stale form.
 Residual: in ordinary fields the last save wins, without a warning. An actor exported from a token that was
 reassigned while holding two histories is unreadable until repaired.
+
+## Implementation review, round 3 (Opus, both cores)
+Six findings. 1 and 2: dropping records when an actor is created from a repaired token could delete valid
+history and missed Import Data. Replaced: repair writes the token one record of its own.
+3. Fixed for a wound cut off by a redraw. A finished change made while another is pending stays a draft and
+is not sent automatically: that is the existing, tested behaviour.
+4, 5. Fixed. Biography saves run one after another, and a save stops waiting when the connection drops.
+6. Fixed. An update refused by another module is no longer treated as stored, by repair or by the biography.

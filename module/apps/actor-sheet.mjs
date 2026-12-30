@@ -7,7 +7,7 @@ import { SYSTEM_ID } from "../constants.mjs";
 import { CHECK_DRAG_TYPE } from "../ability-rolls.mjs";
 import {
 	woundStatus, retryWoundOperation, discardWoundRequest, woundCoordinatorControls,
-	pendingWoundOperation, woundErrorText
+	pendingWoundOperation, woundErrorText, untilDisconnect
 } from "../wound-service.mjs";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
@@ -52,8 +52,9 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	/**
 	 * The biography saves on its own, never with the form. `drawn` is the stored
 	 * text the editor was given, and `opened` is the editor's own version of it.
-	 * `unsent` marks text whose save failed: it stays in the editor. Drawing the
-	 * editor again starts a new record.
+	 * `unsent` marks text whose save failed: it stays in the editor. `before` is
+	 * someone else's text kept above this user's. Drawing the editor again starts
+	 * a new record.
 	 */
 	#biography = {};
 	#preparedBiography;
@@ -97,7 +98,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 				}
 			};
 			input.disabled = !this.isEditable || woundStatus(this.actor) !== "ready";
-			if (draft?.deferred) {
+			if (draft?.deferred && !input.disabled) {
 				draft.deferred = false;
 				if (input !== input.ownerDocument.activeElement) void this._onChangeForm({}, { target: input });
 			}
@@ -171,16 +172,22 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		const biography = this.#biography;
 		// The editor rewrites older HTML, which alone is not an edit.
 		if (!this.isEditable || text === biography.opened) return;
+		const earlier = biography.saving;
 		const save = async () => {
-			const stored = this.actor.system.biography;
-			let saved = text;
-			if (stored !== biography.drawn && stored !== text && !await this.#replaceBiography()) {
-				saved = `${this.actor.system.biography}<hr>${text}`;
+			await earlier?.catch(() => {});
+			let stored = this.actor.system.biography;
+			if (stored !== biography.drawn && stored !== text) {
+				const replace = await this.#replaceBiography();
+				stored = this.actor.system.biography;
+				biography.before = replace ? "" : `${stored}<hr>`;
 			}
-			await this.actor.update({ system: { biography: saved } });
+			const saved = (biography.before ?? "") + text;
+			await untilDisconnect(() => this.actor.update({ system: { biography: saved } }));
+			// Core also returns normally when a hook refuses the update.
+			if (saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
 			biography.unsent = false;
 			// An editor opened again meanwhile holds this text, so it is not someone else's change.
-			if (saved === text) biography.drawn = this.actor.system.biography;
+			biography.drawn = this.actor.system.biography;
 		};
 		const saving = biography.saving = save().finally(() => {
 			if (biography.saving === saving) biography.saving = null;

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides, planRepair, isUneditedRepairedToken } from "../module/wound-journal.mjs";
+import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides, planRepair } from "../module/wound-journal.mjs";
 
 const baseline = { wounds: Array(11).fill(0), bloodloss: 2 };
 const request = (id, operation = { type: "applyBleeding" }) => ({ id: id.padStart(16, "0"), senderId: "player", operation });
@@ -170,17 +170,21 @@ test("token repair never takes a former actor's wounds, and a repaired token sto
 	assert.deepEqual(plan.records, own, "a former actor's readable history is kept");
 	const repaired = { ...overrides, wounds: true, bloodloss: true, repaired: true };
 	const head = readWoundJournal(base, scope, baseline, repaired);
-	assert.deepEqual([head.state, head.parentScope], [{ ...baseline }, null]);
+	assert.deepEqual([head.state, head.parentScope], [{ ...baseline }, "Actor.b"]);
 	const later = chain(scope, [3], base, repaired);
 	assert.equal(readWoundJournal([...base, ...later], token("copy", "b"), baseline, repaired).state.wounds[0], 3);
 });
 
-test("an actor made from a repaired token is told apart from one that has its own history", () => {
-	const base = chain("Actor.a", [7]), flags = { maelstrom: { woundEpoch: `${token("t")}.abc` } };
-	assert.equal(isUneditedRepairedToken({ items: base, flags }), true);
-	assert.equal(isUneditedRepairedToken({ items: [...base, ...chain(token("t"), [2])], flags }), false);
-	assert.equal(isUneditedRepairedToken({ items: base, flags: { maelstrom: { woundEpoch: "Actor.a.abc" } } }), false);
-	assert.equal(isUneditedRepairedToken({ items: base }), false);
+test("an actor made from a repaired token follows the token, even when its base is a duplicate", () => {
+	for (const source of ["Actor.a", "Actor.z"]) {
+		const base = chain(source, [7]);
+		const overrides = { ...from("Actor.a", source), wounds: true, bloodloss: true, repaired: true };
+		const own = chain(token("t"), [2], base, overrides);
+		const exported = readWoundJournal([...base, ...own], "Actor.new", baseline);
+		assert.equal(exported.state.wounds[0], 2);
+		const edited = chain("Actor.new", [5], [...base, ...own]);
+		assert.equal(readWoundJournal([...base, ...own, ...edited], "Actor.dup", baseline).state.wounds[0], 5);
+	}
 });
 
 test("a receipt is honoured before a request is rejected as older than a repair", async () => {

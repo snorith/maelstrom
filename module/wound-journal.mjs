@@ -161,8 +161,12 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 		state = validState(canonical({ encounter, wounds: overrides.wounds ? baseline.wounds : state.wounds,
 			bloodloss: overrides.bloodloss ? baseline.bloodloss : state.bloodloss }));
 	}
+	// A repaired token takes nothing from its base actor, but its records still replace the
+	// base actor's for an actor exported from it.
+	const replaced = overrides?.repaired && !inherited
+		? inheritedHead([...heads.values()], scope, { ...overrides, repaired: false }) : inherited;
 	return { scope, revision: 0, state, previousTotal, history: { events: new Set() },
-		parentScope: inherited?.scope ?? null, requests: new Map() };
+		parentScope: replaced?.scope ?? null, requests: new Map() };
 }
 
 /** Whether a stream belongs to this character, not to a token's former Represented Actor. */
@@ -208,18 +212,6 @@ export function planRepair(owned, inherited, scope, baseline, overrides) {
 /** Marks a repair. It names the actor, because token data survives a change of Represented Actor. */
 export const repairEpoch = (actor, id) => `${actor.uuid}.${id}`;
 const epochActorId = (epoch) => epoch?.split(".").at(-2);
-
-/**
- * Whether new actor data came from a repaired token with no wound changes since.
- * Its records are all the base actor's, which the repaired token no longer follows.
- */
-export function isUneditedRepairedToken({ items = [], flags }) {
-	const epoch = flags?.maelstrom?.woundEpoch;
-	return !!epoch?.includes(".Token.") && !items.some((item) => {
-		const scope = journalEntry(item)?.scope;
-		return scope?.includes(".Token.") && scopeActorId(scope) === epochActorId(epoch);
-	});
-}
 
 /**
  * What a token's own delta says about its wounds. A repaired token starts from

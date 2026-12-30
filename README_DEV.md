@@ -110,14 +110,17 @@ The GM encounter operation also stores bounded combat metadata in revisions. Its
 
 **Repairing an unreadable history.** When a journal fails validation, the active GM's Combat Desk
 offers only **Repair history**. It stores the last state that still replays, plus a new
-`flags.maelstrom.woundEpoch`, and then deletes the records. The order matters: if deletion is
+`flags.maelstrom.woundEpoch`, and then deletes the records. The order matters, and nothing is
+deleted unless the new epoch was really stored: if deletion is
 interrupted the journal is still invalid and the repair can be run again. Requests carry the epoch
 they were made under. One from before the repair is rejected as `historyReset`, because its receipt is
 gone and it could otherwise apply twice. A token repair deletes only records in its own delta, and is
 refused while the base actor's history is invalid. A repaired token keeps its own numbers and no
 longer inherits from the base actor. A former
-Represented Actor's readable records are kept. An actor created from a repaired token that has not been
-edited since drops the inherited records (`_preCreate`), because they are no longer its history. A token's
+Represented Actor's readable records are kept. Repair then
+writes one record of the token's own, which changes nothing, so that data copied or exported from the
+token carries its wounds. If that write fails the token still reads correctly, but an actor made from it
+before its next wound change shows the base actor's wounds. A token's
 requests carry the epoch in its own delta, so repairing the base actor does not retire them. Repair stops
 waiting when the connection drops, because core never settles a write whose reply was lost, and can be run
 again. It has no time limit: a deletion that is only slow could land on later records that reuse its IDs. A create already in flight can still land after a

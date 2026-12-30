@@ -336,6 +336,17 @@ test("the biography is saved alone, once, and never silently over someone else's
 	answer = null;
 	await save("mine 2");
 	assert.equal(updates.at(-1), "theirs<hr>mine 2");
+	const prompts = asked;
+	await save("mine 2 and more");
+	assert.equal(updates.at(-1), "theirs<hr>mine 2 and more", "the other text is kept once, without asking again");
+	assert.equal(asked, prompts);
+	const { update } = sheet.actor;
+	sheet.actor.update = async () => {};
+	console.error = () => {};
+	await save("refused");
+	console.error = log;
+	assert.equal(draw(), false, "an update refused by a hook is not a save");
+	sheet.actor.update = update;
 	answer = "mine";
 	sheet.actor.system.biography = "theirs 2";
 	await save("mine 3");
