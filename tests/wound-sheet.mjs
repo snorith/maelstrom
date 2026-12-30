@@ -5,16 +5,26 @@ import { EventEmitter } from "node:events";
 class Sheet {
 	constructor(actor) { this.actor = actor; this.isEditable = true; }
 	async _onRender() {}
+	async _onFirstRender() {}
+	_configureRenderOptions(options) { options.parts ??= Object.keys(this._configureRenderParts(options)); }
+	_configureRenderParts() { return { header: {}, attributes: {}, description: {} }; }
+	_canRender() { return "core"; }
+	_onChangeForm(_config, event) { if (this.state === 2) (this.submitted ??= []).push(event.target.name); }
+	_preSyncPartState() {}
+	_syncPartState() {}
+	_replaceHTML(result) { this.replaced = Object.keys(result); }
+	_processFormData(_event, _form, data) { return structuredClone(data); }
 	render() {}
 }
 globalThis.foundry = {
-	data: { fields: {} }, abstract: { TypeDataModel: class {} }, utils: {},
-	applications: { api: { HandlebarsApplicationMixin: (cls) => cls }, sheets: { ActorSheetV2: Sheet } }
+	data: { fields: {} }, abstract: { TypeDataModel: class {} }, utils: { expandObject: (object) => ({ expanded: object }), escapeHTML: String },
+	applications: { api: { HandlebarsApplicationMixin: (cls) => cls, ApplicationV2: { RENDER_STATES: { RENDERING: 1, RENDERED: 2, CLOSING: -1 } } }, sheets: { ActorSheetV2: Sheet } }
 };
 const hooks = new EventEmitter();
 hooks.setMaxListeners(100);
 globalThis.Hooks = { on: (name, fn) => { hooks.on(name, fn); return fn; }, off: hooks.off.bind(hooks), callAll: hooks.emit.bind(hooks) };
 const warnings = [];
+globalThis.CSS = { escape: String };
 globalThis.ui = { notifications: { warn: (message) => warnings.push(message) } };
 globalThis.sessionStorage = { getItem: () => null, setItem() {} };
 const socket = new EventEmitter();
@@ -55,8 +65,9 @@ function fixture() {
 		}, "gm"));
 	});
 	const sheet = new MaelstromCharacterSheet(actor);
-	const render = async (value = "") => {
-		const input = { name: "system.wounds.wounds.0", value, defaultValue: value, isConnected: true };
+	const render = async (value = "", focused = false) => {
+		const input = { name: "system.wounds.wounds.0", value, defaultValue: value, isConnected: true, ownerDocument: {} };
+		if (focused) input.ownerDocument.activeElement = input;
 		sheet.element = { querySelectorAll: selector => selector === "[data-drag-kind]" ? [] : [input] };
 		await sheet._onRender({}, {});
 		return input;
@@ -141,4 +152,196 @@ test("restored draft submits on blur without native change, once only", async ()
 	input = await f.render("7");
 	await input.onblur();
 	assert.equal(f.operations(), 2, "programmatic restoration needs no subsequent keystroke");
+});
+
+test("text the browser cannot read as a number is never submitted, even after a readable draft", async () => {
+	const f = fixture();
+	let input = await f.render("4");
+	input.value = "1"; input.oninput();
+	input.value = ""; input.validity = { badInput: true }; input.oninput();
+	warnings.length = 0;
+	await f.sheet._onChangeForm({}, { target: input });
+	await input.onblur();
+	assert.equal(f.operations(), 0);
+	assert.equal(warnings.length, 1);
+	input = await f.render("4");
+	assert.equal(input.value, "4", "neither the blank nor the older draft is restored");
+	await input.onblur();
+	assert.equal(f.operations(), 0);
+	// The input was not redrawn, so it still holds blank unreadable text.
+	input.value = ""; input.validity = { badInput: true };
+	await f.sheet._onRender({}, {});
+	input.value = "5"; input.validity = {}; input.oninput();
+	let sent;
+	f.sheet.actor.applyWoundOperation = async operation => { sent = operation; };
+	await f.sheet._onChangeForm({}, { target: input });
+	assert.equal(sent.expectedValue, 4, "correcting bad text is compared with the stored wound");
+});
+
+test("unsaved text and its selection survive a redraw and are submitted when focus leaves", async () => {
+	const { sheet } = fixture();
+	sheet.state = 2;
+	const listeners = {}, dom = { activeElement: null };
+	let fields = {}, lastEvent;
+	const field = (name, value, type = "textarea") => {
+		const element = { name, value, defaultValue: value, type, tagName: type === "textarea" ? "TEXTAREA" : "INPUT", isConnected: true,
+			ownerDocument: dom, closest: () => null, selectionStart: 2, selectionEnd: 3, selectionDirection: "forward",
+			setSelectionRange(...range) {
+				if (type === "number") throw new Error("InvalidStateError");
+				this.range = range;
+			},
+			dispatchEvent(event) {
+				Object.defineProperty(event, "target", { value: this });
+				lastEvent = event;
+				return sheet._onChangeForm({}, event);
+			} };
+		fields[name] = element;
+		return element;
+	};
+	const part = () => ({ querySelectorAll: () => Object.values(fields),
+		querySelector: selector => fields[/name="(.+)"/.exec(selector)[1]] });
+	sheet.element = { addEventListener: (name, fn) => { listeners[name] = fn; },
+		querySelector: selector => part().querySelector(selector), querySelectorAll: () => [] };
+	await sheet._onFirstRender({}, {});
+	const redraw = async () => {
+		const prior = part(), state = {};
+		sheet._preSyncPartState("attributes", null, prior, state);
+		const old = Object.values(fields);
+		fields = {};
+		for (const f of old) {
+			f.isConnected = false;
+			const next = field(f.name, "saved", f.type);
+			if (dom.activeElement === f) dom.activeElement = next;
+		}
+		sheet._syncPartState("attributes", part(), prior, state);
+		await sheet._onRender({}, {});
+	};
+	const notes = field("system.notes", "saved"), age = field("system.age", "saved", "number");
+	for (const [element, value] of [[notes, "half typed"], [age, "3"]]) {
+		element.value = value;
+		dom.activeElement = element;
+		listeners.input({ target: element });
+	}
+	await redraw();
+	assert.equal(fields["system.age"].value, "3");
+	assert.deepEqual(sheet.submitted, ["system.notes"], "a field that lost focus during the redraw is submitted");
+	assert.deepEqual(sheet._processFormData(lastEvent, null, { object: { "system.notes": "half typed", "system.race": "stale" } }),
+		{ expanded: { "system.notes": "half typed" } }, "the rest of the redrawn form can be older than the actor");
+	fields["system.notes"].value = "more"; dom.activeElement = fields["system.notes"];
+	listeners.input({ target: fields["system.notes"] });
+	sheet.submitted = [];
+	await redraw();
+	assert.equal(fields["system.notes"].value, "more");
+	assert.deepEqual(fields["system.notes"].range, [2, 3, "forward"]);
+	assert.deepEqual(sheet.submitted, ["system.age"]);
+	listeners.focusout({ target: fields["system.notes"] });
+	listeners.focusout({ target: fields["system.notes"] });
+	assert.deepEqual(sheet.submitted, ["system.age", "system.notes"]);
+	await redraw();
+	assert.equal(fields["system.notes"].value, "saved");
+	const typed = fields["system.notes"];
+	dom.activeElement = typed;
+	for (const value of ["saved!", "saved"]) { typed.value = value; listeners.input({ target: typed }); }
+	sheet.submitted = [];
+	listeners.focusout({ target: typed });
+	assert.deepEqual(sheet.submitted, [], "text returned to the stored value is not an edit");
+	typed.value = "lost access"; listeners.input({ target: typed });
+	sheet.isEditable = false;
+	await redraw();
+	assert.equal(fields["system.notes"].value, "saved", "unsaveable text is not shown as if it were stored");
+});
+
+test("limited viewers get only the header, an open editor is not redrawn, and lost access closes the sheet", async () => {
+	const { sheet } = fixture();
+	sheet.document = { limited: true };
+	const parts = options => { sheet._configureRenderOptions(options); return options.parts; };
+	assert.deepEqual(parts({ parts: ["attributes"] }), ["header"]);
+	assert.deepEqual(parts({}), ["header"]);
+	const removed = [];
+	const parted = applicationPart => ({ dataset: { applicationPart }, remove: () => removed.push(applicationPart) });
+	sheet.element = { querySelectorAll: selector => selector.includes("application-part") ? ["header", "attributes"].map(parted) : [] };
+	await sheet._onRender({}, {});
+	assert.deepEqual(removed, ["attributes"]);
+	sheet.document.limited = false;
+	let open = true;
+	const content = { querySelector: () => ({ hasAttribute: () => open }) };
+	const replaced = () => { sheet._replaceHTML({ attributes: 1, description: 1 }, content, {}); return sheet.replaced; };
+	const submit = target => sheet._processFormData({ target }, content, { name: "n", system: { biography: "old" } });
+	assert.deepEqual(replaced(), ["attributes"]);
+	assert.deepEqual(submit({}), { name: "n", system: {} }, "another field must not submit the editor's older text");
+	open = false;
+	assert.deepEqual(replaced(), ["attributes", "description"]);
+	let closed = 0;
+	Object.assign(sheet, { rendered: true, isVisible: false, close: async () => { closed++; } });
+	assert.equal(sheet._canRender({}), false);
+	assert.equal(closed, 1);
+	sheet.isVisible = true;
+	assert.equal(sheet._canRender({}), "core");
+});
+
+test("a wound caught half typed by a redraw waits until the user leaves the field", async () => {
+	const f = fixture();
+	const sent = [];
+	f.sheet.actor.applyWoundOperation = async (operation) => { sent.push(operation); };
+	let input = await f.render("0");
+	for (const focused of [true, false]) {
+		input.value = "1"; input.oninput();
+		f.sheet.state = 1;
+		await f.sheet._onChangeForm({}, { target: input });
+		assert.deepEqual(sent, [], "the browser reports a change while the input is being replaced");
+		f.sheet.state = 2;
+		input = await f.render("0", focused);
+		assert.equal(input.value, "1");
+		assert.equal(sent.length, focused ? 0 : 1);
+	}
+	assert.deepEqual([sent[0].expectedValue, sent[0].value], [0, 1]);
+});
+
+test("the biography is saved alone, once, and never silently over someone else's version", async () => {
+	const { sheet } = fixture();
+	const updates = [], listeners = {};
+	let answer, fail = false, asked = 0;
+	foundry.applications.api.DialogV2 = { wait: async () => { asked++; return answer; } };
+	ui.notifications.error = (message) => warnings.push(message);
+	sheet.actor.system = { biography: "old" };
+	sheet.actor.update = async ({ system }) => {
+		if (fail) throw new Error("offline");
+		updates.push(system.biography); sheet.actor.system.biography = system.biography;
+	};
+	const editor = { name: "system.biography", value: "old", matches: () => true, hasAttribute: () => false };
+	sheet.element = { addEventListener: (name, fn) => { listeners[name] = fn; } };
+	const draw = () => {
+		const result = { description: 1 };
+		sheet._replaceHTML(result, { querySelector: () => editor }, {});
+		return !!result.description;
+	};
+	await sheet._onFirstRender({}, {});
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const save = async (value) => { editor.value = value; sheet._onChangeForm({}, { target: editor }); await settle(); };
+	const open = (value) => { editor.value = value; listeners.open({ target: editor }); };
+	open("old normalised");
+	await save("old normalised");
+	assert.deepEqual(updates, [], "an untouched editor saves nothing");
+	sheet.state = 1;
+	fail = true;
+	const log = console.error; console.error = () => {};
+	await save("mine");
+	console.error = log;
+	assert.equal(draw(), false, "text that could not be saved stays in the editor");
+	fail = false;
+	answer = "mine";
+	await save("mine again");
+	assert.deepEqual(updates, ["mine again"], "a save during a redraw is not lost");
+	sheet.actor.system.biography = "theirs";
+	answer = null;
+	await save("mine 2");
+	assert.equal(updates.at(-1), "theirs<hr>mine 2");
+	answer = "mine";
+	sheet.actor.system.biography = "theirs 2";
+	await save("mine 3");
+	assert.equal(updates.at(-1), "mine 3");
+	const count = asked;
+	await save("mine 4");
+	assert.equal(asked, count, "the user's own earlier save is not a conflict");
+	assert.equal(draw(), true);
 });

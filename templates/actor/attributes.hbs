@@ -23,9 +23,13 @@
 						</td>
 						<td><input type="number" name="{{this.baseName}}.orig" value="{{this.orig}}"/></td>
 						<td>
-							<a class="item-control" data-action="rollAttribute" data-attribute="{{this.key}}"
-								{{#if ../editable}}data-drag-kind="attribute" data-drag-key="{{this.key}}"{{/if}}
-								data-tooltip="{{this.rollLabel}}"><i class="fas fa-dice"></i></a>
+							{{#if ../editable}}
+								<a class="item-control" data-action="rollAttribute" data-attribute="{{this.key}}"
+									data-drag-kind="attribute" data-drag-key="{{this.key}}"
+									data-tooltip="{{this.rollLabel}}"><i class="fas fa-dice"></i></a>
+							{{else}}
+								<i class="fas fa-dice disabled"></i>
+							{{/if}}
 						</td>
 						<td><input type="number" name="{{this.baseName}}.temp" value="{{this.temp}}"/></td>
 						<td><input type="checkbox" name="{{this.baseName}}.used" {{checked this.used}}/></td>
@@ -180,8 +184,10 @@
 					<td>{{localize "MAELSTROM.abilities.column.benefit.title"}}</td>
 					<td>
 						<div class="item-controls">
-							<a class="item-control" data-action="createItem" data-type="ability"
-								data-tooltip="{{localize 'MAELSTROM.abilities.controls.add'}}"><i class="fas fa-plus"></i></a>
+							{{#if editable}}
+								<a class="item-control" data-action="createItem" data-type="ability"
+									data-tooltip="{{localize 'MAELSTROM.abilities.controls.add'}}"><i class="fas fa-plus"></i></a>
+							{{/if}}
 						</div>
 					</td>
 				</tr>
@@ -207,7 +213,9 @@
 										data-tooltip="{{localize 'MAELSTROM.check.ability.roll'}}"><i class="fas fa-dice"></i></a>
 								{{/if}}
 								<a class="item-control" data-action="editItem" data-tooltip="{{localize 'MAELSTROM.abilities.controls.edit'}}"><i class="fas fa-edit"></i></a>
-								<a class="item-control" data-action="deleteItem" data-tooltip="{{localize 'MAELSTROM.abilities.controls.delete'}}"><i class="fas fa-trash"></i></a>
+								{{#if ../editable}}
+									<a class="item-control" data-action="deleteItem" data-tooltip="{{localize 'MAELSTROM.abilities.controls.delete'}}"><i class="fas fa-trash"></i></a>
+								{{/if}}
 							</div>
 						</td>
 					</tr>
@@ -233,8 +241,10 @@
 					<td>{{localize "MAELSTROM.weapons.column.range.title"}}</td>
 					<td>
 						<div class="item-controls">
-							<a class="item-control" data-action="createItem" data-type="weapon"
-								data-tooltip="{{localize 'MAELSTROM.weapons.controls.add'}}"><i class="fas fa-plus"></i></a>
+							{{#if editable}}
+								<a class="item-control" data-action="createItem" data-type="weapon"
+									data-tooltip="{{localize 'MAELSTROM.weapons.controls.add'}}"><i class="fas fa-plus"></i></a>
+							{{/if}}
 						</div>
 					</td>
 				</tr>
@@ -251,15 +261,23 @@
 						</td>
 						<td class="left-align-text">{{this.name}}</td>
 						<td>
-							<a class="item-control" data-action="rollWeapon" data-attribute="{{this.attackAttribute}}"
-								data-name="{{this.name}}" data-modifier="{{this.as}}"
-								data-tooltip="{{localize 'MAELSTROM.weapons.roll.attack'}}"><i class="fas fa-dice"></i></a>
+							{{#if ../editable}}
+								<a class="item-control" data-action="rollWeapon" data-attribute="{{this.attackAttribute}}"
+									data-name="{{this.name}}" data-modifier="{{this.as}}"
+									data-tooltip="{{localize 'MAELSTROM.weapons.roll.attack'}}"><i class="fas fa-dice"></i></a>
+							{{else}}
+								<i class="fas fa-dice disabled"></i>
+							{{/if}}
 						</td>
 						<td>{{this.as}}</td>
 						<td>
-							<a class="item-control" data-action="rollWeapon" data-attribute="{{this.defenceAttribute}}"
-								data-name="{{this.name}}" data-modifier="{{this.ds}}"
-								data-tooltip="{{localize 'MAELSTROM.weapons.roll.defence'}}"><i class="fas fa-dice"></i></a>
+							{{#if ../editable}}
+								<a class="item-control" data-action="rollWeapon" data-attribute="{{this.defenceAttribute}}"
+									data-name="{{this.name}}" data-modifier="{{this.ds}}"
+									data-tooltip="{{localize 'MAELSTROM.weapons.roll.defence'}}"><i class="fas fa-dice"></i></a>
+							{{else}}
+								<i class="fas fa-dice disabled"></i>
+							{{/if}}
 						</td>
 						<td>{{this.ds}}</td>
 						<td>
@@ -276,7 +294,9 @@
 						<td>
 							<div class="item-controls">
 								<a class="item-control" data-action="editItem" data-tooltip="{{localize 'MAELSTROM.weapons.controls.edit'}}"><i class="fas fa-edit"></i></a>
-								<a class="item-control" data-action="deleteItem" data-tooltip="{{localize 'MAELSTROM.weapons.controls.delete'}}"><i class="fas fa-trash"></i></a>
+								{{#if ../editable}}
+									<a class="item-control" data-action="deleteItem" data-tooltip="{{localize 'MAELSTROM.weapons.controls.delete'}}"><i class="fas fa-trash"></i></a>
+								{{/if}}
 							</div>
 						</td>
 					</tr>
@@ -295,8 +315,12 @@
 				<tr>
 					<td><label class="resource-label">{{localize "MAELSTROM.initiative.label"}}</label></td>
 					<td>
-						<a class="item-control" data-action="rollInitiative"
-							data-tooltip="{{localize 'MAELSTROM.initiative.roll.title'}}"><i class="fas fa-dice-d20"></i></a>
+						{{#if editable}}
+							<a class="item-control" data-action="rollInitiative"
+								data-tooltip="{{localize 'MAELSTROM.initiative.roll.title'}}"><i class="fas fa-dice-d20"></i></a>
+						{{else}}
+							<i class="fas fa-dice-d20 disabled"></i>
+						{{/if}}
 					</td>
 					<td>
 						<input type="number" name="system.initiative.modifier" value="{{system.initiative.modifier}}"

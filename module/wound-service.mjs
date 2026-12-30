@@ -1,7 +1,7 @@
 import { SYSTEM_ID } from "./constants.mjs";
 import { validateWoundOperation, WoundOperationError } from "./wound-operations.mjs";
 import { woundRequestId } from "./wound-ids.mjs";
-import { commitWoundRequest } from "./wound-journal.mjs";
+import { commitWoundRequest, planRepair, legacyTokenWoundOverrides, repairEpoch, journalEntry } from "./wound-journal.mjs";
 import { createWoundRevision, readWoundBaseline } from "./wound-database.mjs";
 import { escapeHTML } from "./display.mjs";
 
@@ -14,6 +14,14 @@ const retryTimers = new Map();
 const actorQueues = new Map();
 let connection = new AbortController();
 const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending"]);
+// Never applied and never retried: the request is finished with an explanation.
+const rejectedCodes = new Set(["invalidOperation", "invalidRequest", "historyReset"]);
+const isCompendium = (uuid) => !!uuid?.startsWith("Compendium.");
+/** Changes when a GM repairs the history, which removes the receipts of earlier requests. */
+// A token's receipts are in its own delta, so a repair of its base actor does not affect them.
+const epochOf = (actor) => (actor.parent?.delta ? actor.parent.delta._source?.flags?.[SYSTEM_ID]?.woundEpoch
+	: actor.getFlag?.(SYSTEM_ID, "woundEpoch")) ?? null;
+export const isActiveGM = () => game.user.isGM && game.users.activeGM?.id === game.user.id;
 const codeError = (code) => new WoundOperationError(code);
 const storageKey = () => `${SYSTEM_ID}.wounds.${game.world.id}.${game.user.id}`;
 const canEdit = (actor, userId, operation) => {
@@ -24,6 +32,7 @@ const changed = (actor) => Hooks.callAll("maelstromWoundStatus", actor);
 const save = () => sessionStorage.setItem(storageKey(), JSON.stringify([...unresolved]));
 
 export function woundStatus(actor) {
+	if (isCompendium(actor.uuid)) return "unsupportedActor";
 	if (actor.system?.woundJournalError) return "invalidJournal";
 	if (unresolved.get(actor.uuid)?.blockedError) return "blocked";
 	return unresolved.has(actor.uuid) ? "pending" : !game.socket?.connected || !game.users?.activeGM ? "unavailable" : "ready";
@@ -42,7 +51,7 @@ export function actionErrorText(error, fallback = "") {
 }
 
 async function resolveActor(uuid) {
-	if (typeof uuid !== "string" || uuid.length > 256 || uuid.startsWith("Compendium.")) return null;
+	if (typeof uuid !== "string" || uuid.length > 256 || isCompendium(uuid)) return null;
 	let actor;
 	try { actor = await fromUuid(uuid); } catch { return null; }
 	return actor?.documentName === "Actor" && actor.type === "character" && actor.uuid === uuid ? actor : null;
@@ -62,7 +71,7 @@ async function readJournal(actor) {
 
 // The database acknowledgement can disappear on a brief disconnect. Bound
 // the GM queue itself, independently of the caller's 15-second RPC timeout.
-async function commitAttempt(actor, request, signal) {
+async function commitAttempt(actor, request, epoch, signal) {
 	let cancelled = false;
 	function checkConnection() {
 		if (cancelled || signal.aborted || !game.socket.connected || !game.user.isGM
@@ -86,7 +95,8 @@ async function commitAttempt(actor, request, signal) {
 			canWrite: () => {
 				checkConnection();
 				return canEdit(actor, request.senderId, request.operation);
-			}
+			},
+			isCurrent: () => epochOf(actor) === epoch
 		}, actor.uuid, request);
 		// An already dispatched create can still land. Retrying the original
 		// request reads its receipt or competes for the same revision ID.
@@ -95,6 +105,95 @@ async function commitAttempt(actor, request, signal) {
 		clearTimeout(timer);
 		signal.removeEventListener("abort", cancel);
 	}
+}
+
+// Serialize the entire read/propose/create loop locally. Deterministic
+// revision IDs still arbitrate other GM windows and late writes.
+function enqueue(actor, task) {
+	const work = (actorQueues.get(actor.uuid) ?? Promise.resolve()).then(task);
+	const tail = work.catch(() => {});
+	actorQueues.set(actor.uuid, tail);
+	void tail.then(() => { if (actorQueues.get(actor.uuid) === tail) actorQueues.delete(actor.uuid); });
+	return work;
+}
+
+/**
+ * Core never settles a write whose reply was lost with the connection, which
+ * would block the actor's queue. There is no time limit: while connected, a
+ * deletion that is only slow could otherwise land on later records that reuse its IDs.
+ */
+async function untilDisconnect(task) {
+	const { signal } = connection;
+	const lost = Promise.withResolvers();
+	const cancel = () => lost.reject(codeError("connectionLost"));
+	signal.addEventListener("abort", cancel, { once: true });
+	const check = () => {
+		if (signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("connectionLost");
+	};
+	try { return await Promise.race([task(check), lost.promise]); }
+	finally { signal.removeEventListener("abort", cancel); }
+}
+
+/** Journal records split by owner: deleting an inherited one would leave a tombstone and a gap. */
+function journalRecords(actor) {
+	const base = actor.parent?.baseActor;
+	const records = Array.from(actor.items, (item) => item._source ?? item).filter(journalEntry);
+	return { owned: records.filter((item) => !base?.items.has(item._id)), inherited: records.filter((item) => base?.items.has(item._id)) };
+}
+
+/** What a repair would delete and store. */
+export function woundRepairPlan(actor) {
+	const { owned, inherited } = journalRecords(actor);
+	return planRepair(owned, inherited, actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
+}
+
+/**
+ * Replace an unreadable history with its last readable numbers. The numbers and
+ * the new epoch are stored first: if deletion is then interrupted the history is
+ * still invalid, and running the repair again gives the same result.
+ */
+export function repairWoundJournal(actor) {
+	return enqueue(actor, () => untilDisconnect(async (check) => {
+		if (!isActiveGM() || !game.socket.connected) throw codeError("unavailable");
+		if (woundStatus(actor) !== "invalidJournal") return false;
+		if (actor.parent?.baseActor?.system.woundJournalError) throw codeError("repairBase");
+		const { records, state } = woundRepairPlan(actor);
+		if (state) {
+			// Without diff:false core omits numbers that match the base actor's, and
+			// the token would inherit the base actor's wounds instead.
+			await actor.update({
+				"system.wounds.wounds": state.wounds, "system.wounds.bloodloss": state.bloodloss,
+				[`flags.${SYSTEM_ID}.woundEpoch`]: repairEpoch(actor, woundRequestId())
+			}, { maelstromRepair: true, diff: false });
+			const stored = legacyTokenWoundOverrides(actor);
+			if (stored && !(stored.repaired && stored.wounds && stored.bloodloss)) throw codeError("connectionLost");
+		}
+		check();
+		await actor.deleteEmbeddedDocuments("Item", records.map((item) => item._id), { maelstromRepair: true });
+		changed(actor);
+		if (actor.system.woundJournalError) throw codeError("invalidJournal");
+		return true;
+	}));
+}
+
+/** A record created by a player did not come from the coordinator. Core supplies the user ID. */
+export async function rejectForeignRevision(item, _options, userId) {
+	const actor = item.parent;
+	const record = journalEntry(item);
+	if (!record || !actor || !isActiveGM() || game.users.get(userId)?.isGM) return;
+	try {
+		const removed = await enqueue(actor, () => untilDisconnect(async () => {
+			// Removing a revision that others follow would break the stream.
+			if (Array.from(actor.items).some((other) => {
+				const entry = journalEntry(other);
+				return entry?.scope === record.scope && entry.revision > record.revision;
+			})) return false;
+			await actor.deleteEmbeddedDocuments("Item", [item.id], { maelstromRepair: true });
+			return true;
+		}));
+		ui.notifications.warn(game.i18n.format(`MAELSTROM.wounds.journal.${removed ? "foreignRemoved" : "foreignKept"}`,
+			{ name: escapeHTML(actor.name) }), { permanent: true });
+	} catch (error) { console.error("Maelstrom | Could not remove a foreign wound record", error); }
 }
 
 async function receive(message, senderId) {
@@ -107,7 +206,7 @@ async function receive(message, senderId) {
 		message.error ? call.reject(codeError(message.error)) : call.resolve(message.result);
 		return;
 	}
-	if (message.kind !== "operation" || !game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
+	if (message.kind !== "operation" || !isActiveGM()) return;
 	if (typeof message.callId !== "string" || message.callId.length > 64) return;
 	const { signal } = connection;
 	try {
@@ -115,14 +214,8 @@ async function receive(message, senderId) {
 		if (!actor) throw codeError("invalidActor");
 		if (!canEdit(actor, senderId, message.request?.operation)) throw codeError("permissionDenied");
 		const request = { id: message.request?.id, operation: message.request?.operation, senderId };
-		// Serialize the entire read/propose/create loop locally. Deterministic
-		// revision IDs still arbitrate other GM windows and late writes.
-		const previous = actorQueues.get(actor.uuid) ?? Promise.resolve();
-		const work = previous.then(() => commitAttempt(actor, request, signal));
-		const tail = work.catch(() => {});
-		actorQueues.set(actor.uuid, tail);
-		void tail.then(() => { if (actorQueues.get(actor.uuid) === tail) actorQueues.delete(actor.uuid); });
-		const result = await work;
+		const epoch = message.request?.epoch ?? null;
+		const result = await enqueue(actor, () => commitAttempt(actor, request, epoch, signal));
 		reply(senderId, message.callId, { result });
 	} catch (error) {
 		reply(senderId, message.callId, { error: error.code ?? "retryableWrite" });
@@ -153,7 +246,7 @@ function scheduleRetry(actor) {
 		if (!game.socket.connected || !game.users.activeGM) return;
 		try { await retryWoundOperation(actor); }
 		catch (error) {
-			if (!error.notified && blockedCodes.has(error.code)) {
+			if (!error.notified && (blockedCodes.has(error.code) || rejectedCodes.has(error.code))) {
 				globalThis.ui?.notifications?.warn(game.i18n.localize(`MAELSTROM.wounds.coordinator.${error.code}`));
 			}
 		}
@@ -178,7 +271,11 @@ function finish(actor, request, result) {
 async function send(actor, request) {
 	if (inFlight.has(actor.uuid)) throw codeError("pending");
 	inFlight.add(actor.uuid);
-	delete request.blockedError;
+	if (request.blockedError) {
+		delete request.blockedError;
+		// Otherwise a reload during this attempt would restore the old block.
+		try { save(); } catch { /* The original request is already persisted. */ }
+	}
 	try {
 		// Old unpublished lease requests cannot be blindly converted to new edits.
 		if (request.protocol !== PROTOCOL) throw codeError("legacyPending");
@@ -194,7 +291,7 @@ async function send(actor, request) {
 		return result;
 	} catch (error) {
 		if (unresolved.has(actor.uuid)) {
-			if (["invalidOperation", "invalidRequest"].includes(error.code)) finish(actor, request, { status: "rejected", error: error.code });
+			if (rejectedCodes.has(error.code)) finish(actor, request, { status: "rejected", error: error.code });
 			else if (blockedCodes.has(error.code)) {
 				request.blockedError = error.code;
 				clearTimeout(retryTimers.get(actor.uuid));
@@ -208,9 +305,10 @@ async function send(actor, request) {
 
 export async function submitWoundOperation(actor, operation) {
 	validateWoundOperation(operation);
+	if (isCompendium(actor.uuid)) throw codeError("unsupportedActor");
 	if (operation.type === "encounter" && !game.user.isGM) throw codeError("permissionDenied");
 	if (unresolved.has(actor.uuid)) throw codeError("pending");
-	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation };
+	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation, epoch: epochOf(actor) };
 	unresolved.set(actor.uuid, request);
 	try { save(); } catch {
 		// Never sent, so it must not read as a pending write that will retry.
@@ -258,7 +356,7 @@ async function resumePending() {
 export function registerWoundService() {
 	try {
 		for (const [uuid, request] of JSON.parse(sessionStorage.getItem(storageKey()) ?? "[]")) {
-			if (request?.actorUuid === uuid) {
+			if (request?.actorUuid === uuid && !isCompendium(uuid)) {
 				if (!blockedCodes.has(request.blockedError)) delete request.blockedError;
 				unresolved.set(uuid, request);
 			}

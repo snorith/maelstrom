@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides } from "../module/wound-journal.mjs";
+import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides, planRepair, isUneditedRepairedToken } from "../module/wound-journal.mjs";
 
 const baseline = { wounds: Array(11).fill(0), bloodloss: 2 };
 const request = (id, operation = { type: "applyBleeding" }) => ({ id: id.padStart(16, "0"), senderId: "player", operation });
@@ -114,4 +114,80 @@ test("legacy token numeric overrides survive base journal adoption but not over 
 	const record = nextWoundRevision(head, request("token"));
 	const clone = readWoundJournal([...f.items, record], "Scene.s.Token.copy.Actor.a", oldToken, overrides);
 	assert.equal(clone.state.wounds[10], 2, "copied token journal wins over its stale numeric baseline");
+});
+
+const chain = (scope, values, items = [], overrides) => {
+	const own = [];
+	for (const value of values) {
+		const head = readWoundJournal([...items, ...own], scope, baseline, overrides);
+		own.push(nextWoundRevision(head, request(`${scope.replaceAll(".", "_")}_${value}`.slice(-40),
+			{ type: "setWound", slot: 0, expectedValue: head.state.wounds[0], value })));
+	}
+	return own;
+};
+const token = (id, actor = "a") => `Scene.s.Token.${id}.Actor.${actor}`;
+const from = (...baseScopes) => ({ wounds: false, bloodloss: false, baseScopes });
+
+test("a copied token keeps its own wounds whichever of token and base was edited first", () => {
+	const t = chain(token("t"), [6]), base = chain("Actor.a", [3]);
+	const copy = readWoundJournal([...base, ...t], token("copy"), baseline, from("Actor.a"));
+	assert.equal(copy.state.wounds[0], 6);
+	assert.equal(copy.parentScope, token("t"));
+	assert.equal(readWoundJournal([...base, ...t], "Actor.export", baseline).state.wounds[0], 6);
+	assert.throws(() => readWoundJournal([...base, ...chain("Actor.b", [2])], "Actor.c", baseline), /invalidJournal/);
+	assert.throws(() => readWoundJournal([...t, ...chain(token("u"), [2])], token("copy"), baseline, from("Actor.a")), /invalidJournal/);
+});
+
+test("a token given another represented actor takes that actor's wounds, and its own again if restored", () => {
+	const old = chain(token("t"), [6]), other = chain("Actor.b", [2]);
+	const scope = token("t", "b");
+	assert.equal(readWoundJournal([...old, ...other], scope, baseline, from("Actor.b")).state.wounds[0], 2);
+	assert.equal(readWoundJournal(old, scope, baseline, from("Actor.b")).state.wounds[0], 0);
+	const next = chain(scope, [4], [...old, ...other], from("Actor.b"));
+	assert.equal(readWoundJournal([...old, ...other, ...next], scope, baseline, from("Actor.b")).state.wounds[0], 4);
+	assert.equal(readWoundJournal([...old, ...next], token("t"), baseline, from("Actor.a")).state.wounds[0], 6);
+	// A stream inherited by the new base actor, for example after an import, is not foreign.
+	assert.equal(readWoundJournal([...old, ...chain("Actor.z", [5])], scope, baseline, from("Actor.b", "Actor.z")).state.wounds[0], 5);
+});
+
+test("repair recovers the last state that still replays", () => {
+	const records = chain("Actor.a", [1, 2, 3, 4]);
+	assert.equal(planRepair(records.filter((_, i) => i !== 2), [], "Actor.a", baseline).state.wounds[0], 2);
+	records[3].flags.maelstrom.woundJournal.state.wounds[0] = 99;
+	assert.equal(planRepair(records, [], "Actor.a", baseline).state.wounds[0], 3);
+	assert.deepEqual(planRepair(records.slice(1), [], "Actor.a", baseline).state, baseline);
+});
+
+test("token repair never takes a former actor's wounds, and a repaired token stops inheriting", () => {
+	const old = chain(token("t"), [6]), base = chain("Actor.b", [2]), scope = token("t", "b");
+	const overrides = from("Actor.b");
+	const own = chain(scope, [4], [...old, ...base], overrides);
+	const corrupt = structuredClone(old); corrupt[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	assert.deepEqual(planRepair([...corrupt, ...own], base, scope, baseline, overrides), { records: corrupt, state: null });
+	own[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const plan = planRepair([...old, ...own], base, scope, baseline, overrides);
+	assert.equal(plan.state.wounds[0], 2);
+	assert.deepEqual(plan.records, own, "a former actor's readable history is kept");
+	const repaired = { ...overrides, wounds: true, bloodloss: true, repaired: true };
+	const head = readWoundJournal(base, scope, baseline, repaired);
+	assert.deepEqual([head.state, head.parentScope], [{ ...baseline }, null]);
+	const later = chain(scope, [3], base, repaired);
+	assert.equal(readWoundJournal([...base, ...later], token("copy", "b"), baseline, repaired).state.wounds[0], 3);
+});
+
+test("an actor made from a repaired token is told apart from one that has its own history", () => {
+	const base = chain("Actor.a", [7]), flags = { maelstrom: { woundEpoch: `${token("t")}.abc` } };
+	assert.equal(isUneditedRepairedToken({ items: base, flags }), true);
+	assert.equal(isUneditedRepairedToken({ items: [...base, ...chain(token("t"), [2])], flags }), false);
+	assert.equal(isUneditedRepairedToken({ items: base, flags: { maelstrom: { woundEpoch: "Actor.a.abc" } } }), false);
+	assert.equal(isUneditedRepairedToken({ items: base }), false);
+});
+
+test("a receipt is honoured before a request is rejected as older than a repair", async () => {
+	const f = fixture();
+	await f.submit(request("a"));
+	f.adapter.isCurrent = () => false;
+	assert.equal((await f.submit(request("a"))).status, "committed");
+	await assert.rejects(f.submit(request("b")), { code: "historyReset" });
+	assert.equal(f.items.length, 1);
 });

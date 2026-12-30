@@ -13,6 +13,9 @@ import {
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
 
+/** The number an input was rendered with, whatever has been typed since. */
+const storedNumber = (input) => input.defaultValue === "" ? null : Number(input.defaultValue);
+
 export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
 	static DEFAULT_OPTIONS = {
 		classes: ["maelstrom", "sheet", "actor"],
@@ -42,6 +45,18 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	#woundResultHook;
 	#pendingWoundEdit;
 	#submittingDrafts = new WeakSet();
+	/** Other fields typed into but not yet submitted. */
+	#unsaved = new Set();
+	/** Our own change events, with the one field each may submit. */
+	#fieldEvents = new WeakMap();
+	/**
+	 * The biography saves on its own, never with the form. `drawn` is the stored
+	 * text the editor was given, and `opened` is the editor's own version of it.
+	 * `unsent` marks text whose save failed: it stays in the editor. Drawing the
+	 * editor again starts a new record.
+	 */
+	#biography = {};
+	#preparedBiography;
 
 	static woundField(name = "") {
 		if (name === "system.wounds.bloodloss") return { type: "setBleedingCount" };
@@ -63,21 +78,179 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		this.#bindCheckDrag();
 		for (const input of this.element.querySelectorAll("input[name]")) {
 			if (!MaelstromCharacterSheet.woundField(input.name)) continue;
-			const baseline = input.value === "" ? null : Number(input.value);
+			// A partial redraw can leave this input in place with the user's own text in it.
+			const baseline = storedNumber(input);
 			const draft = this.#woundDrafts.get(input.name);
-			if (draft) input.value = draft.value;
+			// The browser reports unreadable text as blank, so it cannot be restored.
+			if (draft?.invalid) this.#woundDrafts.delete(input.name);
+			else if (draft) input.value = draft.value;
 			input.oninput = () => {
 				const prior = this.#woundDrafts.get(input.name);
-				this.#woundDrafts.set(input.name, { expectedValue: prior ? prior.expectedValue : baseline, value: input.value });
+				this.#woundDrafts.set(input.name, { expectedValue: prior ? prior.expectedValue : baseline,
+					value: input.value, invalid: !!input.validity?.badInput });
 			};
 			// A restored .value need not produce a native change event on blur.
 			// Do not submit the detached input being replaced by a rerender.
 			input.onblur = () => {
-				if (input.isConnected && this.#woundDrafts.has(input.name) && woundStatus(this.actor) === "ready") {
+				if (input.isConnected && this.#woundDrafts.get(input.name)?.invalid === false && woundStatus(this.actor) === "ready") {
 					return this._onChangeForm({}, { target: input });
 				}
 			};
 			input.disabled = !this.isEditable || woundStatus(this.actor) !== "ready";
+			if (draft?.deferred) {
+				draft.deferred = false;
+				if (input !== input.ownerDocument.activeElement) void this._onChangeForm({}, { target: input });
+			}
+		}
+		if (this.document?.limited) {
+			for (const part of this.element.querySelectorAll("[data-application-part]")) {
+				if (part.dataset.applicationPart !== "header") part.remove();
+			}
+		}
+		this.#submitUnfocused();
+	}
+
+	/* -------------------------------------------- */
+	/* Visibility and unsaved text                   */
+	/* -------------------------------------------- */
+
+	/** Core leaves an open sheet on screen when its viewer loses all access. */
+	_canRender(options) {
+		if (this.rendered && !this.isVisible) {
+			void this.close();
+			return false;
+		}
+		return super._canRender(options);
+	}
+
+	/** Limited viewers get the portrait and name. Core still sends them the actor's data. */
+	_configureRenderParts(options) {
+		const parts = super._configureRenderParts(options);
+		return this.document.limited ? { header: parts.header } : parts;
+	}
+
+	_configureRenderOptions(options) {
+		if (this.document.limited) options.parts = ["header"];
+		super._configureRenderOptions(options);
+	}
+
+	/**
+	 * Redrawing the biography would close an editor that is in use, or show the old
+	 * text while a save is on its way. Checked last: it can open during a render.
+	 */
+	_replaceHTML(result, content, options) {
+		const editor = this.isEditable && content.querySelector("prose-mirror");
+		if (editor && (editor.hasAttribute("open") || this.#biography.saving || this.#biography.unsent)) delete result.description;
+		if (result.description) this.#biography = { drawn: this.#preparedBiography };
+		return super._replaceHTML(result, content, options);
+	}
+
+	async _onFirstRender(context, options) {
+		await super._onFirstRender(context, options);
+		this.element.addEventListener("input", ({ target }) => {
+			if (!MaelstromCharacterSheet.#isTextField(target)) return;
+			// Text typed back to the stored value must not later overwrite someone else's edit.
+			if (target.value === target.defaultValue && !target.validity?.badInput) this.#unsaved.delete(target.name);
+			else this.#unsaved.add(target.name);
+		});
+		// A restored value need not produce a native change event when focus leaves.
+		this.element.addEventListener("focusout", ({ target }) => this.#submitField(target));
+		// Editor events. Core's open event does not bubble.
+		this.element.addEventListener("open", ({ target }) => {
+			const { unsent } = this.#biography;
+			if (target.matches?.("prose-mirror")) this.#biography.opened = unsent ? undefined : target.value;
+		}, { capture: true });
+		// Draw the biography that was skipped while it was open.
+		this.element.addEventListener("close", ({ target }) => {
+			if (target.matches?.("prose-mirror")) Promise.resolve(this.#biography.saving)
+				.then(() => this.render({ parts: ["description"] }), () => {});
+		});
+	}
+
+	#saveBiography(text) {
+		const biography = this.#biography;
+		// The editor rewrites older HTML, which alone is not an edit.
+		if (!this.isEditable || text === biography.opened) return;
+		const save = async () => {
+			const stored = this.actor.system.biography;
+			let saved = text;
+			if (stored !== biography.drawn && stored !== text && !await this.#replaceBiography()) {
+				saved = `${this.actor.system.biography}<hr>${text}`;
+			}
+			await this.actor.update({ system: { biography: saved } });
+			biography.unsent = false;
+			// An editor opened again meanwhile holds this text, so it is not someone else's change.
+			if (saved === text) biography.drawn = this.actor.system.biography;
+		};
+		const saving = biography.saving = save().finally(() => {
+			if (biography.saving === saving) biography.saving = null;
+		});
+		saving.catch((error) => {
+			biography.unsent = true;
+			console.error("Maelstrom | Could not save the biography", error);
+			ui.notifications.error(game.i18n.localize("MAELSTROM.sheet.biography.failed"));
+		});
+	}
+
+	/** Someone else saved the biography while this user was editing it. Closing the dialog keeps both. */
+	async #replaceBiography() {
+		return await foundry.applications.api.DialogV2.wait({
+			window: { title: game.i18n.localize("MAELSTROM.sheet.biography.conflict") },
+			content: `<p>${escapeHTML(game.i18n.localize("MAELSTROM.sheet.biography.conflictDetail"))}</p>`,
+			buttons: [
+				{ action: "both", label: game.i18n.localize("MAELSTROM.sheet.biography.keepBoth"), default: true },
+				{ action: "mine", label: game.i18n.localize("MAELSTROM.sheet.biography.useMine") }
+			],
+			rejectClose: false
+		}) === "mine";
+	}
+
+	/** Wound numbers keep their own drafts. */
+	static #isTextField(field) {
+		return !!field?.name && ["INPUT", "TEXTAREA"].includes(field.tagName)
+			&& !["checkbox", "radio"].includes(field.type) && !field.closest("prose-mirror")
+			&& !MaelstromCharacterSheet.woundField(field.name);
+	}
+
+	#submitField(field) {
+		if (!field?.isConnected || !this.#unsaved.has(field.name)) return;
+		const event = new Event("change", { bubbles: true });
+		this.#fieldEvents.set(event, field.name);
+		field.dispatchEvent(event);
+	}
+
+	/** A change made during a redraw is ignored by core; send it once the sheet is ready. */
+	#submitUnfocused() {
+		for (const name of this.#unsaved) {
+			const field = this.element.querySelector(`[name="${CSS.escape(name)}"]`);
+			if (field && field !== field.ownerDocument.activeElement) this.#submitField(field);
+		}
+	}
+
+	_preSyncPartState(partId, newElement, priorElement, state) {
+		super._preSyncPartState(partId, newElement, priorElement, state);
+		state.unsaved = [];
+		// Without edit permission restored text could never be saved.
+		if (!this.isEditable) this.#unsaved.clear();
+		for (const field of priorElement.querySelectorAll("input[name], textarea[name]")) {
+			if (this.#unsaved.has(field.name) && !field.validity?.badInput) state.unsaved.push([field.name, field.value]);
+			// Number inputs throw when their selection is set.
+			if (field === field.ownerDocument.activeElement && (field.tagName === "TEXTAREA" || field.type === "text")) {
+				state.selection = [field.name, field.selectionStart, field.selectionEnd, field.selectionDirection];
+			}
+		}
+	}
+
+	_syncPartState(partId, newElement, priorElement, state) {
+		super._syncPartState(partId, newElement, priorElement, state);
+		const find = (name) => newElement.querySelector(`[name="${CSS.escape(name)}"]`);
+		for (const [name, value] of state.unsaved) {
+			const field = find(name);
+			if (field) field.value = value;
+		}
+		if (state.selection) {
+			const [name, ...selection] = state.selection;
+			find(name)?.setSelectionRange(...selection);
 		}
 	}
 
@@ -105,6 +278,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	}
 
 	async _onClose(options) {
+		this.#unsaved.clear();
 		if (this.#woundStatusHook !== undefined) Hooks.off("maelstromWoundStatus", this.#woundStatusHook);
 		this.#woundStatusHook = undefined;
 		if (this.#woundResultHook !== undefined) Hooks.off("maelstromWoundResult", this.#woundResultHook);
@@ -113,25 +287,45 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	}
 
 	_processFormData(event, form, formData) {
+		// The rest of the form can be older than the actor when text is sent after a redraw.
+		const only = this.#fieldEvents.get(event);
+		if (only) return foundry.utils.expandObject({ [only]: formData.object[only] });
 		const data = super._processFormData(event, form, formData);
 		// A name/notes/etc. change must never submit a stale wound snapshot.
 		if (data.system?.wounds) {
 			delete data.system.wounds.wounds;
 			delete data.system.wounds.bloodloss;
 		}
+		// An open editor is not redrawn, so its text may be older than the actor's.
+		delete data.system?.biography;
 		return data;
 	}
 
 	_onChangeForm(formConfig, event) {
 		const input = event.target;
+		if (input.name === "system.biography") return this.#saveBiography(input.value);
+		const { RENDERING, RENDERED, CLOSING } = foundry.applications.api.ApplicationV2.RENDER_STATES;
 		const operation = MaelstromCharacterSheet.woundField(input.name);
-		if (!operation) return super._onChangeForm(formConfig, event);
+		if (!operation) {
+			// Core submits only in these states; otherwise the text is still unsaved.
+			if ([RENDERED, CLOSING].includes(this.state)) this.#unsaved.delete(input.name);
+			return super._onChangeForm(formConfig, event);
+		}
 		if (!this.isEditable) return;
+		if (input.validity?.badInput) {
+			ui.notifications.warn(woundErrorText({ code: "invalidOperation" }));
+			return;
+		}
 		const draft = this.#woundDrafts.get(input.name) ?? {
-			expectedValue: input.defaultValue === "" ? null : Number(input.defaultValue), value: input.value
+			expectedValue: storedNumber(input), value: input.value, invalid: false
 		};
 		if (this.#submittingDrafts.has(draft)) return;
 		this.#woundDrafts.set(input.name, draft);
+		// Replacing a focused input makes the browser report a change that may be half typed.
+		if (this.state === RENDERING) {
+			draft.deferred = true;
+			return;
+		}
 		if (woundStatus(this.actor) !== "ready") return;
 		operation.expectedValue = draft.expectedValue;
 		operation.value = input.value === "" ? null : Number(input.value);
@@ -186,12 +380,14 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		const actor = this.actor;
 		const system = actor.system;
 		const status = woundStatus(actor);
+		this.#preparedBiography = system.biography;
 
 		context.actor = actor;
 		context.system = system;
 		context.fields = system.schema.fields;
 		context.editable = this.isEditable;
 		context.notEditable = !this.isEditable;
+		context.limited = !!this.document?.limited;
 		context.canOpenDesk = actor.isOwner;
 		context.woundPending = status === "pending";
 		context.woundBlocked = status === "blocked";
@@ -316,7 +512,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 			range: item.system.range,
 			attackAttribute: item.system.attributes.attack,
 			defenceAttribute: item.system.attributes.defence,
-			canRollDamage: !!item.system.damage?.trim(),
+			canRollDamage: this.isEditable && !!item.system.damage?.trim(),
 			hasNotes: !!item.system.notes?.trim(),
 			tooltip: this.#itemTooltip(item, [
 				["MAELSTROM.weapons.column.as.title", item.system.as],

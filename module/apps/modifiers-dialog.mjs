@@ -1,6 +1,6 @@
 import {
 	getRollPresets, rollModeOptions, defaultRollMode, normalizeRollMode,
-	renderTermsHTML
+	renderTermsHTML, renderFloorHTML
 } from "../ability-rolls.mjs";
 import { escapeHTML } from "../display.mjs";
 import { stackNamedTerms, rollBands } from "../rolls.mjs";
@@ -43,7 +43,7 @@ function selectHTML(name, label, options, selected) {
 export function renderPreview(stacked) {
 	const bands = rollBands(stacked.total);
 	const i18n = game.i18n;
-	const floor = stacked.raw < 0 ? '<p class="notes">' + escapeHTML(i18n.format("MAELSTROM.check.preview.floor", { raw: stacked.raw })) + "</p>" : "";
+	const floor = renderFloorHTML(stacked, "notes");
 	const critical = bands.critical >= 1 ? "1\u2013" + bands.critical : i18n.localize("MAELSTROM.check.preview.none");
 	const bandText = i18n.format("MAELSTROM.check.preview.bands", {
 		critical, success: bands.success, failFrom: bands.failFrom,

@@ -3,6 +3,7 @@ import { applyWoundOperation, validateWoundOperation, WoundOperationError } from
 import { woundLeaseId } from "./wound-ids.mjs";
 
 export const JOURNAL_FLAG = "woundJournal";
+export const journalEntry = (item) => item.flags?.maelstrom?.[JOURNAL_FLAG];
 const fail = () => { throw new WoundOperationError("invalidJournal"); };
 export const revisionId = (scope, revision) => woundLeaseId(`journal-v1:${scope}:${revision}`);
 const equal = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -65,6 +66,37 @@ function outcome(state, operation, history) {
 	}
 }
 
+const scopeActorId = scope => /(?:^|\.)Actor\.([^.]+)$/.exec(scope)?.[1];
+
+/** Choose the stream a clone, export or unlinked token starts from. */
+function inheritedHead(heads, scope, overrides) {
+	const leavesOf = (list) => {
+		const parents = new Set(list.map((head) => head.parentScope));
+		return list.filter((head) => !parents.has(head.scope));
+	};
+	let candidates = heads;
+	if (overrides) {
+		const base = new Set(overrides.baseScopes);
+		const id = scopeActorId(scope);
+		// A token keeps its delta items when its Represented Actor changes.
+		// Wounds recorded for the former actor do not belong to the new one.
+		candidates = heads.filter((head) => isRelated(head.scope, scope, overrides) && !(overrides.repaired && base.has(head.scope)));
+		// A copied token follows the original token, not the base actor.
+		const own = leavesOf(candidates.filter((head) => !base.has(head.scope)));
+		if (own.length === 1) return own[0];
+		const baseHead = candidates.find((head) => head.scope === `Actor.${id}`);
+		if (!own.length && baseHead) return baseHead;
+	}
+	let leaves = leavesOf(candidates);
+	if (leaves.length > 1) {
+		// An actor exported from a token carries both streams; the token's is current.
+		const tokens = new Set(leaves.filter((head) => !head.scope.startsWith("Actor.")).map((head) => scopeActorId(head.scope)));
+		leaves = leaves.filter((head) => !head.scope.startsWith("Actor.") || !tokens.has(scopeActorId(head.scope)));
+	}
+	if (leaves.length > 1 || (candidates.length && !leaves.length)) fail();
+	return leaves[0];
+}
+
 /** Read and validate complete immutable streams, including inherited token history. */
 export function readWoundJournal(items, scope, baseline, overrides) {
 	const streams = new Map();
@@ -114,16 +146,13 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 	if (heads.has(scope)) return heads.get(scope);
 	// A clone/export or unlinked token starts from the inherited leaf stream.
 	// Its first local revision snapshots that state; later base edits cannot change it.
-	const parents = new Set([...heads.values()].map((head) => head.parentScope));
-	const leaves = [...heads.values()].filter((head) => !parents.has(head.scope));
-	if (leaves.length > 1 || (heads.size && !leaves.length)) fail();
-	const inherited = leaves[0];
+	const inherited = inheritedHead([...heads.values()], scope, overrides);
 	let state = inherited?.state ?? validState(baseline);
 	let previousTotal = inherited?.previousTotal;
 	// A pre-journal token may already override one or both numeric fields.
 	// Apply those only over history actually inherited from its current base actor,
 	// never over a token journal imported/copied with the token itself.
-	if (inherited && overrides?.baseScopes.includes(inherited.scope)) {
+	if (inherited && (overrides?.wounds || overrides?.bloodloss) && overrides.baseScopes.includes(inherited.scope)) {
 		const encounter = structuredClone(state.encounter);
 		if (overrides.wounds) {
 			previousTotal = undefined;
@@ -136,15 +165,82 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 		parentScope: inherited?.scope ?? null, requests: new Map() };
 }
 
+/** Whether a stream belongs to this character, not to a token's former Represented Actor. */
+const isRelated = (stream, scope, overrides) => !overrides || overrides.baseScopes.includes(stream)
+	|| scopeActorId(stream) === scopeActorId(scope);
+
+/** The last state that replays cleanly, from a token's or character's own records or else those it inherits. */
+function recoverWoundState(related, inherited, scope, baseline, overrides) {
+	const streams = Map.groupBy(related, (item) => journalEntry(item).scope);
+	const newest = (key) => {
+		const stream = (streams.get(key) ?? []).sort((a, b) => journalEntry(a).revision - journalEntry(b).revision);
+		for (let count = stream.length; count > 0; count--) {
+			try { return readWoundJournal(stream.slice(0, count), key, baseline); }
+			catch { /* Try without the newest record. */ }
+		}
+	};
+	const head = newest(scope) ?? [...streams.keys()].map(newest).filter(Boolean).sort((a, b) => b.revision - a.revision)[0];
+	if (head) return head.state;
+	try { return readWoundJournal(inherited, scope, baseline, overrides).state; }
+	catch { return canonical(baseline); }
+}
+
+/**
+ * How to repair an invalid history: the records to delete and the wounds to
+ * store. `owned` records can be deleted; `inherited` ones belong to a token's
+ * base actor. The state is null when only a former actor's records are at fault,
+ * and a former actor's readable stream is always kept.
+ */
+export function planRepair(owned, inherited, scope, baseline, overrides) {
+	const { related = [], former = [] } = Object.groupBy(owned, (item) =>
+		isRelated(journalEntry(item).scope, scope, overrides) ? "related" : "former");
+	const broken = [...Map.groupBy(former, (item) => journalEntry(item).scope)].flatMap(([key, stream]) => {
+		try { readWoundJournal(stream, key, baseline); return []; }
+		catch { return stream; }
+	});
+	try {
+		readWoundJournal([...related, ...inherited], scope, baseline, overrides);
+		return { records: broken, state: null };
+	} catch { /* The character's own history needs the repair. */ }
+	return { records: [...related, ...broken], state: recoverWoundState(related, inherited, scope, baseline, overrides) };
+}
+
+/** Marks a repair. It names the actor, because token data survives a change of Represented Actor. */
+export const repairEpoch = (actor, id) => `${actor.uuid}.${id}`;
+const epochActorId = (epoch) => epoch?.split(".").at(-2);
+
+/**
+ * Whether new actor data came from a repaired token with no wound changes since.
+ * Its records are all the base actor's, which the repaired token no longer follows.
+ */
+export function isUneditedRepairedToken({ items = [], flags }) {
+	const epoch = flags?.maelstrom?.woundEpoch;
+	return !!epoch?.includes(".Token.") && !items.some((item) => {
+		const scope = journalEntry(item)?.scope;
+		return scope?.includes(".Token.") && scopeActorId(scope) === epochActorId(epoch);
+	});
+}
+
+/**
+ * What a token's own delta says about its wounds. A repaired token starts from
+ * its stored numbers and no longer inherits; numbers stored by a repair for a
+ * former actor are not overrides for the current one.
+ */
+export function tokenWoundOverrides(delta, actorId, baseScopes) {
+	const epoch = delta?.flags?.maelstrom?.woundEpoch;
+	const repaired = !!epoch && epochActorId(epoch) === actorId;
+	const has = (key) => (!epoch || repaired) && Object.hasOwn(delta?.system?.wounds ?? {}, key);
+	return { wounds: has("wounds"), bloodloss: has("bloodloss"), baseScopes: [...new Set(baseScopes)], ...(repaired ? { repaired } : {}) };
+}
+
 export function legacyTokenWoundOverrides(actor) {
 	const token = actor?.parent;
-	const delta = token?.delta?._source?.system?.wounds;
-	if (!delta) return undefined;
+	if (!token?.delta) return undefined;
 	const baseScopes = Array.from(token.baseActor?.items ?? [], (item) =>
 		item.getFlag?.("maelstrom", JOURNAL_FLAG)?.scope ?? item.flags?.maelstrom?.[JOURNAL_FLAG]?.scope).filter(Boolean);
 	// The server may have the base's first revision before its broadcast reaches us.
 	if (token.baseActor?.uuid) baseScopes.push(token.baseActor.uuid);
-	return { wounds: Object.hasOwn(delta, "wounds"), bloodloss: Object.hasOwn(delta, "bloodloss"), baseScopes };
+	return tokenWoundOverrides(token.delta._source, actor.id, baseScopes);
 }
 
 export function journalResult(entry, request) {
@@ -169,7 +265,7 @@ export function nextWoundRevision(head, request) {
 }
 
 /** Competing/late writers can only create the same next immutable revision. */
-export async function commitWoundRequest({ read, create, canWrite }, scope, request) {
+export async function commitWoundRequest({ read, create, canWrite, isCurrent = () => true }, scope, request) {
 	validateJournalRequest(request);
 	for (let attempt = 0; attempt < 16; attempt++) {
 		if (!await canWrite()) throw new WoundOperationError("permissionDenied");
@@ -177,6 +273,8 @@ export async function commitWoundRequest({ read, create, canWrite }, scope, requ
 		const head = readWoundJournal(items, scope, baseline, overrides);
 		const existing = head.requests.get(request.id);
 		if (existing) return journalResult(existing, request);
+		// Only a request without a receipt can have been made before a repair.
+		if (!isCurrent()) throw new WoundOperationError("historyReset");
 		const proposed = nextWoundRevision(head, request);
 		if (!await canWrite()) throw new WoundOperationError("permissionDenied");
 		try {

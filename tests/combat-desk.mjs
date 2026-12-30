@@ -45,6 +45,11 @@ test("desk opens with valid dialog options, escaped weapon actions and GM contro
 	for (const action of actions) assert.equal(typeof MANAGE_ACTIONS[action].run,"function");
 	assert.equal(await manage(actor,"constructor"),undefined);
 	assert.ok(Object.keys(desk.options.buttons).length);
+	actor.system.woundJournalError="invalidJournal";
+	await desk.render();
+	assert.deepEqual(Array.from(desk.markup.matchAll(/data-manage-action="(\w+)"/g),m=>m[1]),["repair"]);
+	delete actor.system.woundJournalError;
+	await desk.render();
 	for(const [,action]of desk.markup.matchAll(/data-action="(\w+)"/g))assert.equal(typeof desk.options.actions[action],"function");
 	game.user.isGM=false;
 	await desk.render();
@@ -89,4 +94,36 @@ test("desk retitles after a rename, disables empty healing and is not reused whi
 	assert.equal(await openCombat(actor),desk);
 	desk.state=-2;
 	assert.notEqual(await openCombat(actor),desk);
+});
+
+test("desk closes when ownership is revoked directly, through a base actor or by reassigning the token",async()=>{
+	for (const trigger of ["updateActor","v13 dialog","base","updateUser","updateToken","deleteToken","deleteScene"]) {
+		foundry.applications.instances.clear();
+		const hooks={};
+		globalThis.Hooks={on:(name,fn)=>{hooks[name]=fn;return name;},off(){}};
+		const token={uuid:"Scene.s.Token.t",parent:{uuid:"Scene.s"}};
+		const actor={isOwner:true,documentName:"Actor",type:"character",name:"Hero",id:"b",uuid:"Scene.s.Token.t.Actor.b",parent:token,
+			system:{hp:{value:1,max:10,wounds:4},wounds:{wounds:Array(11).fill(0)}},items:[]};
+		const desk=await openCombat(actor);
+		await desk._onRender({},{});
+		let closed=0, drawn=0;
+		const render=desk.render;
+		desk.render=async()=>{drawn++;};
+		hooks.createItem({parent:{id:"b",uuid:"Actor.b"}});
+		hooks.createItem({parent:{id:"b",uuid:"Scene.s.Token.other.Actor.b",parent:{}}});
+		assert.equal(drawn,1,"base actor items count, another token's do not");
+		desk.render=render;
+		desk.close=()=>{closed++;};
+		game.user.id="me";
+		if (["updateActor","v13 dialog","base","updateUser"].includes(trigger)) actor.isOwner=false;
+		if (trigger==="updateActor") hooks.updateActor(actor,{ownership:{}});
+		if (trigger==="v13 dialog") hooks.updateActor(actor,{"==ownership":{}});
+		if (trigger==="base") hooks.updateActor({id:"b",uuid:"Actor.b"},{ownership:{}});
+		if (trigger==="updateUser") hooks.updateUser({id:"me"});
+		if (trigger==="updateToken") { hooks.updateToken(token,{x:1}); assert.equal(closed,0); hooks.updateToken(token,{actorId:"c"}); }
+		if (trigger==="deleteToken") hooks.deleteToken(token);
+		if (trigger==="deleteScene") hooks.deleteScene(token.parent);
+		assert.equal(closed,1,trigger);
+		if (!actor.isOwner) { await desk.render(); assert.doesNotMatch(desk.markup,/desk-root/); }
+	}
 });

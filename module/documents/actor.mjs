@@ -3,12 +3,13 @@ import { attack } from "./combat.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { rollOutcome, normalizeTerms, stackNamedTerms, rankBonus } from "../rolls.mjs";
 import {
-	evaluateRoll, renderTermsHTML, defaultRollMode,
+	evaluateRoll, renderTermsHTML, renderFloorHTML, defaultRollMode,
 	messageModeOption, createModeMessage, rememberCharacteristicAttribute, recallCharacteristicAttribute
 } from "../ability-rolls.mjs";
 import { describeTarget } from "../roll-target.mjs";
 import { getRollModifiers } from "../apps/modifiers-dialog.mjs";
 import { INITIATIVE_FORMULA } from "../constants.mjs";
+import { journalEntry, isUneditedRepairedToken } from "../wound-journal.mjs";
 
 function mergeIndexedWounds(data, current) {
 	if (!Array.isArray(current)) return data;
@@ -46,6 +47,15 @@ export class MaelstromActor extends Actor {
 		return super.importFromJSON(json);
 	}
 
+	/** Hit points are derived from wounds, so a token HUD or bar edit cannot be stored. */
+	async modifyTokenAttribute(attribute, value, isDelta, isBar) {
+		if (/^(?:hp|wounds)(?:\.|$)/.test(attribute)) {
+			ui.notifications.warn(game.i18n.localize("MAELSTROM.wounds.tokenEdit"));
+			return this;
+		}
+		return super.modifyTokenAttribute(attribute, value, isDelta, isBar);
+	}
+
 	/** v13 migrates update data even before cleaning; preserve raw instance edits. */
 	async update(data = {}, operation = {}) {
 		return super.update(mergeIndexedWounds(data, this._source?.system?.wounds?.wounds), operation);
@@ -59,6 +69,15 @@ export class MaelstromActor extends Actor {
 		return super.cleanData(data, options, state);
 	}
 
+	/** A repaired token no longer follows its base actor, so an actor made from it must not either. */
+	async _preCreate(data, options, user) {
+		if (await super._preCreate(data, options, user) === false) return false;
+		if (isUneditedRepairedToken(this._source)) {
+			this.updateSource({ items: this._source.items.filter((item) => !journalEntry(item)) }, { recursive: false });
+			this.updateSource({ "flags.maelstrom.woundEpoch": null });
+		}
+	}
+
 	/**
 	 * Foundry ArrayField deltas REPLACE the stored array, so a partial update
 	 * like `actor.update({"system.wounds.wounds.3": 5})` from a macro would
@@ -70,6 +89,7 @@ export class MaelstromActor extends Actor {
 	 */
 	async _preUpdate(changes, options, user) {
 		if ((changes.system?.wounds?.wounds !== undefined || changes.system?.wounds?.bloodloss !== undefined)
+			&& !(options?.maelstromRepair && user?.isGM)
 			&& this.items?.some((item) => item.getFlag?.("maelstrom", "woundJournal"))) {
 			throw new Error("Journal-backed wounds must be changed through actor.applyWoundOperation().");
 		}
@@ -214,11 +234,8 @@ export class MaelstromActor extends Actor {
 		const roll = await evaluateRoll(new Roll("1d100"), mode);
 		const outcome = rollOutcome(roll.total, stacked.total);
 		const outcomeText = game.i18n.localize("MAELSTROM.roll.outcome." + outcome);
-		const floor = stacked.raw < 0
-			? "<p>" + escapeHTML(game.i18n.format("MAELSTROM.check.preview.floor", { raw: stacked.raw })) + "</p>" : "";
-
 		const flavor = "<h3>" + escapeHTML(title(attribute)) + "</h3>"
-			+ renderTermsHTML(stacked) + floor
+			+ renderTermsHTML(stacked) + renderFloorHTML(stacked)
 			+ "<p>" + escapeHTML(game.i18n.format("MAELSTROM.roll.outcome.attribute.value.modified", { value: stacked.total })) + "</p>"
 			+ '<h3 class="maelstrom-roll-outcome maelstrom-roll-outcome-' + outcome + '">' + escapeHTML(outcomeText) + "</h3>";
 

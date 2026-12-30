@@ -15,6 +15,11 @@ export function renderTermsHTML({ terms }) {
 		+ escapeHTML(index === 0 ? term.value : formatSigned(term.value)) + "</span></li>").join("") + "</ul>";
 }
 
+/** Explains a target held at zero; empty when the floor did not apply. */
+export function renderFloorHTML({ raw }, cls = "") {
+	return raw < 0 ? `<p${cls && ` class="${cls}"`}>` + escapeHTML(game.i18n.format("MAELSTROM.check.preview.floor", { raw })) + "</p>" : "";
+}
+
 /** Presets from the world setting; defaults when the setting is unavailable. */
 export function getRollPresets() {
 	try {
