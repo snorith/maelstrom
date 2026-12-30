@@ -355,4 +355,15 @@ test("the biography is saved alone, once, and never silently over someone else's
 	await save("mine 4");
 	assert.equal(asked, count, "the user's own earlier save is not a conflict");
 	assert.equal(draw(), true);
+	// Closed and opened again before the save returned: the new editor shows the older text.
+	let finish;
+	sheet.actor.update = ({ system }) => new Promise((resolve) => { finish = () => { update({ system }).then(resolve); }; });
+	await save("first");
+	sheet._replaceHTML({ description: 1 }, { querySelector: () => null }, {});
+	const before = asked;
+	await save("second");
+	sheet.actor.update = update;
+	finish(); await settle(); await settle();
+	assert.equal(asked, before + 1, "the first save is not overwritten silently");
+	assert.equal(updates.at(-2), "first");
 });

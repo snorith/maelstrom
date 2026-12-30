@@ -123,7 +123,8 @@ Sheet and desk (Opus, real sheet and core in a browser, both versions): six find
 3. An open editor overwrote a newer biography. 4. Reopening the editor before the save returned lost it.
 5. v13's ownership dialog did not close the desk. 6. Text sent late carried the whole stale form.
 Residual: in ordinary fields the last save wins, without a warning. An actor exported from a token that was
-reassigned while holding two histories is unreadable until repaired.
+reassigned while holding two histories is unreadable until repaired. A repaired token always has a history
+of its own, so this applies to it even if it was not edited after the repair.
 
 ## Implementation review, round 3 (Opus, both cores)
 Six findings. 1 and 2: dropping records when an actor is created from a repaired token could delete valid
@@ -132,3 +133,8 @@ history and missed Import Data. Replaced: repair writes the token one record of 
 is not sent automatically: that is the existing, tested behaviour.
 4, 5. Fixed. Biography saves run one after another, and a save stops waiting when the connection drops.
 6. Fixed. An update refused by another module is no longer treated as stored, by repair or by the biography.
+
+## Implementation review, round 4 (Sonnet, both cores)
+Four small findings. Fixed: a biography save pending across a close and reopen was overwritten; repair now
+compares the stored numbers, not only its marker; a failed save on close has its own message. The fourth
+only widens the accepted export limit in round 2, which is updated.

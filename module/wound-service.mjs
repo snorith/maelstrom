@@ -176,9 +176,11 @@ export function repairWoundJournal(actor) {
 				"system.wounds.wounds": state.wounds, "system.wounds.bloodloss": state.bloodloss,
 				[`flags.${SYSTEM_ID}.woundEpoch`]: epoch
 			}, { maelstromRepair: true, diff: false });
-			// Core also returns normally when a hook refuses the update.
-			const stored = legacyTokenWoundOverrides(actor);
-			if (epochOf(actor) !== epoch || (stored && !(stored.wounds && stored.bloodloss))) throw codeError("repairNotStored");
+			// Core also returns normally when a hook refuses or alters the update.
+			const own = legacyTokenWoundOverrides(actor), stored = actor.system._source.wounds;
+			if (epochOf(actor) !== epoch || (own && !(own.wounds && own.bloodloss))
+				|| (stored.bloodloss ?? 0) !== (state.bloodloss ?? 0)
+				|| state.wounds.some((value, slot) => (value ?? 0) !== (stored.wounds[slot] ?? 0))) throw codeError("repairNotStored");
 		}
 		check();
 		await actor.deleteEmbeddedDocuments("Item", records.map((item) => item._id), { maelstromRepair: true });

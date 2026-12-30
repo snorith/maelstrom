@@ -166,6 +166,9 @@ test("a repaired token does not take the base actor's wounds or conditions", asy
 	vetoed.update = async () => {};
 	await assert.rejects(service.repairWoundJournal(vetoed), { code: "repairNotStored" });
 	assert.equal([...vetoed.items].length, 2);
+	vetoed.update = async (data) => { vetoed.flags.woundEpoch = data["flags.maelstrom.woundEpoch"]; };
+	await assert.rejects(service.repairWoundJournal(vetoed), { code: "repairNotStored" }, "the flag alone is not enough");
+	assert.equal([...vetoed.items].length, 2);
 });
 
 test("a reply lost with the connection does not block the character", async () => {

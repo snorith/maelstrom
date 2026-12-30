@@ -58,6 +58,8 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	 */
 	#biography = {};
 	#preparedBiography;
+	/** Outlives the record: a sheet can be closed and opened again before a save finishes. */
+	#lastBiographySave;
 
 	static woundField(name = "") {
 		if (name === "system.wounds.bloodloss") return { type: "setBleedingCount" };
@@ -172,7 +174,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		const biography = this.#biography;
 		// The editor rewrites older HTML, which alone is not an edit.
 		if (!this.isEditable || text === biography.opened) return;
-		const earlier = biography.saving;
+		const earlier = this.#lastBiographySave;
 		const save = async () => {
 			await earlier?.catch(() => {});
 			let stored = this.actor.system.biography;
@@ -189,17 +191,19 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 			// An editor opened again meanwhile holds this text, so it is not someone else's change.
 			biography.drawn = this.actor.system.biography;
 		};
-		const saving = biography.saving = save().finally(() => {
+		const saving = this.#lastBiographySave = biography.saving = save().finally(() => {
 			if (biography.saving === saving) biography.saving = null;
 		});
 		saving.catch((error) => {
 			biography.unsent = true;
-			console.error("Maelstrom | Could not save the biography", error);
-			ui.notifications.error(game.i18n.localize("MAELSTROM.sheet.biography.failed"));
+			// The editor that held the text is gone once the sheet has closed.
+			const kept = this.rendered && this.#biography === biography;
+			console.error("Maelstrom | Could not save the biography", error, ...(kept ? [] : [text]));
+			ui.notifications.error(game.i18n.localize(`MAELSTROM.sheet.biography.${kept ? "failed" : "failedClosed"}`), { permanent: !kept });
 		});
 	}
 
-	/** Someone else saved the biography while this user was editing it. Closing the dialog keeps both. */
+	/** The stored biography changed while this user was editing it. Closing the dialog keeps both. */
 	async #replaceBiography() {
 		return await foundry.applications.api.DialogV2.wait({
 			window: { title: game.i18n.localize("MAELSTROM.sheet.biography.conflict") },
