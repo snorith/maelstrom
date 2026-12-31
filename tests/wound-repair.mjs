@@ -392,6 +392,16 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(Array.from(built.items).length, 2);
 	assert.match(warnings.pop(), /could not be undone|cannot be|check/i);
 
+	// A malformed record placed under a made-up ID breaks the history. Later valid records are no reason to keep it.
+	const junk = structuredClone(Array.from(built.items)[0].toObject());
+	junk._id = "madeupid00000000";
+	const planted = built.add(junk);
+	assert.equal(service.woundStatus(built), "invalidJournal");
+	await service.recordCreated(planted, {}, "player");
+	assert.equal(service.woundStatus(built), "ready");
+	assert.equal(state(built).wounds[0], 6);
+	assert.match(warnings.pop(), /has been removed/);
+
 	// Anything a GM does is left alone, and an actor's other updates are not reported.
 	warnings.length = 0;
 	await service.actorItemsUpdated(actor, { name: "x" }, {}, "player");

@@ -79,8 +79,8 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   Core serialized duplicate-ID rejection arbitrates competing/late writers.
   Players own their characters, so the server lets them create, change and delete
   these records. The active GM always warns, naming the user. It removes a record it
-  saw a player create and recreates a record at the moment a player deletes it, from
-  the deleted document. A rewritten record is only reported. Never restore from a
+  saw a player create (unless valid records were since built on it) and recreates
+  a record at the moment a player deletes it, from the deleted document. A rewritten record is only reported. Never restore from a
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
   Never persist an asynchronously computed wound snapshot back to Actor.system:
