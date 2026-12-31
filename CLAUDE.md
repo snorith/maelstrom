@@ -80,10 +80,12 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   Players own their characters, so the server lets them create, change and delete
   these records. Each GM client keeps its own copy of every record, which no
   player's write updates; when a player touches a character's records the active GM
-  makes them match the copies again and warns (item hooks, plus `updateActor` and
+  puts back what differs from the copies and warns (item hooks, plus `updateActor` and
   `updateToken`, because items written through their parent fire no item hook).
-  With no GM client running nothing is put back, and a consistent forgery made then
-  is learnt as genuine.
+  A missing copy never means a forgery: a record is removed only if this client saw
+  a player create it. Anything else is reported and left alone. Keep it that way: a
+  GM client that deletes on doubt destroys valid history. With no GM client running
+  nothing is put back, and a consistent forgery made then is learnt as genuine.
   Never persist an asynchronously computed wound snapshot back to Actor.system:
   journal history is authoritative, projected by CharacterData.prepareDerivedData.
   First edit snapshots the old numeric baseline; unlinked tokens and imported clones
@@ -102,9 +104,12 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   actors and chat cards. A card's author can delete or alter it: never treat a card as
   proof. A counterattack depends on the parent attack's wound record, which the GM's
   commit checks again (`requires`, kept out of the stored operation). The active GM
-  records each exchange card as posted in the hidden `exchangeLedger` world setting,
-  which players cannot write. A card that stops matching its record is withdrawn: an
-  attack is then void, and a withdrawn selected defence is rolled again only by a GM. `module/ability-rolls.mjs` adapts Foundry visibility modes,
+  records each attack as posted, and the defence selected for it when that defence is
+  posted, in the hidden `exchangeLedger` world setting, which players cannot write. An
+  attack that stops matching its record is void; a recorded defence that stops matching
+  is withdrawn and rolled again only by a GM. No other card can take a recorded one's place.
+  An attack with no record is also defended only by a GM: a lost record must never give
+  a player a second roll. `module/ability-rolls.mjs` adapts Foundry visibility modes,
   dice fulfilment, roll presentation and macros. `module/roll-target.mjs`
   supplies the named target terms for both sheet rolls and combat. Keep `module/rolls.mjs` free of
   Foundry imports. Its shared d100 bands drive previews and outcomes. Rolls ≥96

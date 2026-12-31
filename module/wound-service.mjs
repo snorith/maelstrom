@@ -94,6 +94,9 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 	function checkConnection() {
 		if (cancelled || signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("retryableWrite");
 	}
+	function untouched() {
+		if (suspect.has(actor.uuid)) throw codeError("retryableWrite");
+	}
 	checkConnection();
 	const deadline = Promise.withResolvers();
 	const cancel = () => {
@@ -104,14 +107,17 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 	signal.addEventListener("abort", cancel, { once: true });
 	try {
 		const work = commitWoundRequest({
-			read: () => {
+			read: async () => {
 				checkConnection();
 				// A record a player just touched is put back before anything is built on what is there now.
-				if (suspect.has(actor.uuid)) throw codeError("retryableWrite");
-				return readJournal(actor);
+				untouched();
+				const head = await readJournal(actor);
+				untouched();
+				return head;
 			},
 			create: record => {
 				checkConnection();
+				untouched();
 				return createWoundRevision(actor, record);
 			},
 			canWrite: () => {
@@ -201,7 +207,7 @@ export function repairWoundJournal(actor) {
 		if (woundStatus(actor) !== "invalidJournal") return false;
 		if (actor.parent?.baseActor?.system.woundJournalError) throw codeError("repairBase");
 		// A base actor's record that the token deleted or changed leaves a gap no deletion can close.
-		if (await discardCopies(actor)) {
+		if (await discardCopies(actor, journalEntry)) {
 			changed(actor);
 			if (!actor.system.woundJournalError) return true;
 		}
@@ -235,40 +241,66 @@ export function repairWoundJournal(actor) {
  * change once written, so each GM client keeps a copy of every record as it first
  * saw it or as a GM wrote it. Nothing a player does updates that copy. When a
  * player touches a character's records, the active GM compares them with the
- * copies and puts back what differs. A record forged while no GM client was
- * running is learnt like any other and is not detected.
+ * copies and puts back what differs.
+ *
+ * The copies can be incomplete: a record may have reached the world by a route
+ * that was not seen. So a missing copy never means a forgery. A record is
+ * removed only when this client saw a player create it, or turn an item it knew
+ * not to be a record into one. Anything else is reported and left alone. A
+ * record forged while no GM client was running is learnt like any other.
  */
 const trusted = new Map();
 const copiesOf = (actor) => trusted.get(actor.uuid) ?? trusted.set(actor.uuid, new Map()).get(actor.uuid);
 const entryText = (item) => JSON.stringify([item.type, journalEntry(item._source ?? item) ?? null]);
 const repairing = { maelstromRepair: true, renderSheet: false };
-const baseRecord = (actor, id) => { const item = actor.parent?.baseActor?.items.get(id); return !!item && !!journalEntry(item); };
+// Items a player was seen to create, or to turn into a record. Only these are ever removed.
+const witnessed = new Set();
+const witnessKey = (actor, id) => `${actor.uuid}.${id}`;
+/** A token shows its base actor's record unless it holds one of its own under that ID. */
+const inherited = (actor, id) => !!actor.parent?.baseActor && !!trusted.get(actor.parent.baseActor.uuid)?.has(id)
+	&& !trusted.get(actor.uuid)?.has(id);
+
+/** Keep a copy of the records an actor holds itself. Called when the world loads and for each new actor or token. */
+export function learnRecords(actor) {
+	if (!actor?.items || !game.user?.isGM) return;
+	const copies = copiesOf(actor), base = actor.parent?.baseActor;
+	for (const item of actor.items) {
+		if (!journalEntry(item) || copies.has(item.id) || witnessed.has(witnessKey(actor, item.id))) continue;
+		// What a token inherits belongs to its base actor.
+		if (base?.items.has(item.id) && !actor.parent.delta?.collections.items.manages(item.id)) continue;
+		copies.set(item.id, item.toObject());
+	}
+}
 
 // Only an unlinked token whose own data holds wound records needs its actor built for them.
-const ownsRecords = (token) => !token.actorLink && !!token._source.delta?.items?.some(journalEntry);
+// The delta document is read, as the migration does: the token's own source can lag behind it.
+const ownsRecords = (token) => !token.actorLink && !!(token.delta?._source ?? token._source.delta)?.items?.some(journalEntry);
 /** Learn the records of a new token, or of every token of a new scene. */
 export function learnTokens(tokens) {
 	for (const token of tokens) if (ownsRecords(token)) learnRecords(token.actor);
 }
 
-/** Keep a copy of the records an actor holds itself. Called when the world loads and for each new actor or token. */
-export function learnRecords(actor) {
-	if (!actor?.items || !game.user?.isGM) return;
-	const copies = copiesOf(actor);
-	for (const item of actor.items) {
-		if (journalEntry(item) && !baseRecord(actor, item.id) && !copies.has(item.id)) copies.set(item.id, item.toObject());
-	}
+/** Drop the copies of an actor, or of everything under a deleted token or scene. */
+export function forgetRecords(uuid) {
+	for (const key of Array.from(trusted.keys())) if (key === uuid || key.startsWith(`${uuid}.`)) trusted.delete(key);
+}
+
+/** A GM wrote the actor's items by a route that fires no item hook, such as an import: what is there now is the truth. */
+function relearn(actor) {
+	forgetRecords(actor.uuid);
+	learnRecords(actor);
 }
 
 /**
  * A token's own copy or deletion of its base actor's record is never legitimate.
  * Discarding it shows the base actor's record again. Core refuses to restore a
- * changed copy through an update, so the copy is deleted first.
+ * changed copy through an update, so the copy is deleted first. `isBaseRecord`
+ * decides which of the base actor's items count.
  */
-async function discardCopies(actor) {
+async function discardCopies(actor, isBaseRecord) {
 	const delta = actor.parent?.delta?.collections.items;
 	if (!delta) return 0;
-	const ids = Array.from(actor.parent.baseActor?.items ?? []).filter((item) => journalEntry(item) && delta.manages(item.id)).map((item) => item.id);
+	const ids = Array.from(actor.parent.baseActor?.items ?? []).filter((item) => isBaseRecord(item) && delta.manages(item.id)).map((item) => item.id);
 	const copies = ids.filter((id) => !delta.isTombstone(id));
 	if (copies.length) await actor.deleteEmbeddedDocuments("Item", copies, repairing);
 	if (ids.length) await delta.restoreDocuments(ids);
@@ -277,13 +309,18 @@ async function discardCopies(actor) {
 
 /** Make the actor's records match the trusted copies. Returns what was done, for the warning. */
 async function reconcile(actor) {
-	let restored = await discardCopies(actor);
+	// A base item counts only if a GM client saw it as a record: a player can plant one under a token's ID.
+	let restored = await discardCopies(actor, (item) => inherited(actor, item.id));
 	const copies = copiesOf(actor);
 	const forged = [], rewrite = [];
+	let unknown = false;
 	for (const item of actor.items) {
-		if (baseRecord(actor, item.id)) continue;
+		if (inherited(actor, item.id)) continue;
 		const copy = copies.get(item.id);
-		if (!copy ? journalEntry(item) : entryText(item) !== entryText(copy)) (copy ? rewrite : forged).push(copy ?? item.id);
+		if (copy) { if (entryText(item) !== entryText(copy)) rewrite.push(copy); }
+		else if (!journalEntry(item)) continue;
+		else if (witnessed.has(witnessKey(actor, item.id))) forged.push(item.id);
+		else unknown = true;
 	}
 	const missing = Array.from(copies.values()).filter((copy) => !actor.items.has(copy._id));
 	if (forged.length) await actor.deleteEmbeddedDocuments("Item", forged, repairing);
@@ -297,15 +334,17 @@ async function reconcile(actor) {
 		if (!made?.length) throw new Error("The record could not be put back.");
 		restored++;
 	}
-	return restored ? "tamperRestored" : forged.length ? "tamperRemoved" : null;
+	return restored ? "tamperRestored" : forged.length ? "tamperRemoved" : unknown ? "tamperUnknown" : null;
 }
 
 // The hooks of one request all run before queued work, so a batch is handled once.
+// A commit waits while an actor is listed here: see commitAttempt.
 const suspect = new Set();
 function inspect(actor, userId) {
 	if (actor?.documentName !== "Actor" || !isActiveGM() || suspect.has(actor.uuid)) return;
 	const names = () => ({ name: escapeHTML(actor.name), user: escapeHTML(game.users.get(userId)?.name ?? "") });
-	const work = enqueue(actor, () => {
+	suspect.add(actor.uuid);
+	return enqueue(actor, () => {
 		suspect.delete(actor.uuid);
 		return untilDisconnect(() => reconcile(actor));
 	}).then((result) => {
@@ -314,37 +353,64 @@ function inspect(actor, userId) {
 		console.error("Maelstrom | Could not undo a wound record changed outside the wound controls", error);
 		ui.notifications.warn(game.i18n.format("MAELSTROM.wounds.journal.tamperKept", names()), { permanent: true });
 	});
-	suspect.add(actor.uuid);
-	return work;
 }
 
+// Core reports a replaced or deleted field under an operator key.
+const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => key.replace(/^(?:==|-=)/, "") === name);
 const byGM = (userId) => !!game.users.get(userId)?.isGM;
-const concerns = (item) => item.parent?.documentName === "Actor"
-	&& (!!journalEntry(item) || copiesOf(item.parent).has(item.id) || baseRecord(item.parent, item.id));
+const onActor = (item) => item.parent?.documentName === "Actor";
+const flagsTouched = (changes) => Object.keys(changes ?? {}).some((key) => /flags/.test(key)) && /maelstrom/.test(JSON.stringify(changes));
 
 /** A GM's record becomes the trusted copy. A player's is checked: only the coordinator creates records. */
 export function recordCreated(item, _options, userId) {
-	if (!concerns(item)) return;
-	if (!byGM(userId)) return inspect(item.parent, userId);
-	if (game.user.isGM && journalEntry(item) && !baseRecord(item.parent, item.id)) copiesOf(item.parent).set(item.id, item.toObject());
+	if (!onActor(item)) return;
+	const copies = copiesOf(item.parent);
+	if (!byGM(userId)) {
+		// Whatever this item becomes, it did not start as a record the coordinator wrote.
+		if (!copies.has(item.id)) witnessed.add(witnessKey(item.parent, item.id));
+		if (journalEntry(item) || copies.has(item.id)) return inspect(item.parent, userId);
+	} else if (game.user.isGM && journalEntry(item)) {
+		// A record written over a different one, in a race with a deletion, does not replace the copy.
+		if (copies.has(item.id) && entryText(copies.get(item.id)) !== entryText(item)) return inspect(item.parent, userId);
+		witnessed.delete(witnessKey(item.parent, item.id));
+		copies.set(item.id, item.toObject());
+	}
 }
 
 /** Records are immutable, so any change to one by a player is undone, and so is an item turned into one. */
-export function recordUpdated(item, _changes, _options, userId) {
-	if (concerns(item) && !byGM(userId)) return inspect(item.parent, userId);
+export function recordUpdated(item, changes, _options, userId) {
+	if (!onActor(item) || byGM(userId)) return;
+	// Whatever it held before, the record's content is now the player's.
+	const known = copiesOf(item.parent).has(item.id);
+	if (!known && /woundJournal/.test(JSON.stringify(changes ?? {}))) witnessed.add(witnessKey(item.parent, item.id));
+	if (known || inherited(item.parent, item.id) || journalEntry(item) || flagsTouched(changes)) return inspect(item.parent, userId);
 }
 
-/** A GM deletes records only in a repair. A player's deletion is undone. */
+/** A GM deletes records only in a repair. A player's deletion is undone when there is a copy to restore. */
 export function recordDeleted(item, _options, userId) {
-	if (item.parent?.documentName !== "Actor") return;
+	if (!onActor(item)) return;
 	const copies = copiesOf(item.parent);
+	witnessed.delete(witnessKey(item.parent, item.id));
 	if (byGM(userId)) return void copies.delete(item.id);
-	if (copies.has(item.id) || baseRecord(item.parent, item.id)) return inspect(item.parent, userId);
+	if (copies.has(item.id) || inherited(item.parent, item.id)) return inspect(item.parent, userId);
 }
 
-/** Items written through an update of their actor fire no item hook. */
+/** Items written through an update of their actor fire no item hook. v13 reports a replaced collection as `==items`. */
 export function actorItemsUpdated(actor, changes, _options, userId) {
-	if (changes?.items !== undefined && !byGM(userId)) return inspect(actor, userId);
+	if (!writesKey(changes, "items")) return;
+	if (byGM(userId)) relearn(actor);
+	else return inspect(actor, userId);
+}
+
+/** An unlinked token's records can be written through the token, and its actor changes with its link. */
+export function tokenUpdated(token, changes, _options, userId) {
+	const relinked = ["actorLink", "actorId"].some((key) => key in (changes ?? {}));
+	const written = writesKey(changes, "delta");
+	if (!relinked && !written) return;
+	// The copies held for the token no longer describe it. A GM's write is the new truth.
+	if (relinked || byGM(userId)) forgetRecords(token.uuid);
+	if (byGM(userId)) learnTokens([token]);
+	else if (written && !token.actorLink) return inspect(token.actor, userId);
 }
 
 async function receive(message, senderId) {

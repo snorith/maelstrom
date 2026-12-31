@@ -21,7 +21,7 @@ import { CharacterData } from "./data/character-data.mjs";
 import { AbilityData } from "./data/ability-data.mjs";
 import { WeaponData } from "./data/weapon-data.mjs";
 import { EquipmentData } from "./data/equipment-data.mjs";
-import { registerWoundService, learnRecords, learnTokens, recordCreated, recordUpdated, recordDeleted, actorItemsUpdated } from "./wound-service.mjs";
+import { registerWoundService, learnRecords, learnTokens, forgetRecords, recordCreated, recordUpdated, recordDeleted, actorItemsUpdated, tokenUpdated } from "./wound-service.mjs";
 import { registerMigrationSetting, migrateWorld } from "./migrations.mjs";
 import { MaelstromActor } from "./documents/actor.mjs";
 import { MaelstromItem } from "./documents/item.mjs";
@@ -56,6 +56,8 @@ Hooks.once("init", () => {
 	Object.assign(game.maelstrom, { openCombat, attack: (actor, item, counter) => actor.rollAttack(item, counter), correct, manage });
 	registerAbilityRolls();
 	Hooks.on("renderChatMessageHTML", renderExchange);
+	// The active GM can change without a reload.
+	Hooks.on("userConnected", () => auditExchanges());
 	Hooks.on("createChatMessage", (message, _options, userId) => recordExchange(message, userId));
 	Hooks.on("updateChatMessage", (message, changes, _options, userId) => watchExchange(message, changes, userId));
 	Hooks.on("deleteChatMessage", (message, _options, userId) => watchExchange(message, null, userId));
@@ -68,10 +70,8 @@ Hooks.once("init", () => {
 	Hooks.on("createActor", (actor) => learnRecords(actor));
 	Hooks.on("createToken", (token) => learnTokens([token]));
 	Hooks.on("createScene", (scene) => learnTokens(scene.tokens));
-	// An unlinked token's records can also be written through the token itself.
-	Hooks.on("updateToken", (token, changes, options, userId) => {
-		if (changes?.delta !== undefined && !token.actorLink) actorItemsUpdated(token.actor, { items: true }, options, userId);
-	});
+	Hooks.on("updateToken", tokenUpdated);
+	for (const type of ["Actor", "Token", "Scene"]) Hooks.on(`delete${type}`, (document) => forgetRecords(document.uuid));
 
 	const { Actors, Items } = foundry.documents.collections;
 	Actors.registerSheet(SYSTEM_ID, MaelstromCharacterSheet, {

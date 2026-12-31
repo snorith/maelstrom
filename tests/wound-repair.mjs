@@ -355,6 +355,81 @@ test("records a player changes, deletes or forges, by any route, are put back fr
 	assert.equal(state(old).wounds[0], 4);
 });
 
+test("the GM's client never deletes a record it has no copy of, and its copies follow a GM's own writes", async () => {
+	// Records that reached the world by a route this client did not see.
+	const actor = makeActor("Actor.unseen");
+	actor.add(record(actor, 3)); actor.add(record(actor, 9));
+	const [, newest] = Array.from(actor.items);
+	warnings.length = 0;
+	newest.name = "x";
+	await service.recordUpdated(newest, { name: "x" }, {}, "player");
+	await service.actorItemsUpdated(actor, { "==items": [] }, {}, "player");
+	assert.equal(Array.from(actor.items).length, 2);
+	assert.equal(state(actor).wounds[0], 9);
+	assert.match(warnings.pop(), /no earlier copy to compare/);
+
+	// A player plants an item on the base actor under the ID of a token's own newest record.
+	const base = makeActor("Actor.planted");
+	base.add(record(base, 2));
+	service.learnRecords(base);
+	const token = makeActor("Scene.s.Token.p.Actor.planted", { base });
+	token.add(record(token, 5)); token.add(record(token, 9));
+	service.learnRecords(token);
+	const own = Array.from(token.items).at(-1);
+	const fake = base.add({ ...own.toObject() });
+	const removed = service.recordCreated(fake, {}, "player");
+	own.name = "x";
+	await Promise.all([removed, service.recordUpdated(own, { name: "x" }, {}, "player")]);
+	assert.equal(state(token).wounds[0], 9, "the token's own record is not taken for a copy of the forged one");
+	assert.equal(base.own.has(fake.id), false, "the forged item was seen being created, so it is removed");
+
+	// A GM imports new data over the actor: the old copies must not come back.
+	const imported = makeActor("Actor.imported");
+	await service.submitWoundOperation(imported, set(9, 0));
+	const old = Array.from(imported.items)[0];
+	imported.own.clear();
+	imported.add(record(imported, 2));
+	service.actorItemsUpdated(imported, { items: [] }, {}, "gm");
+	const kept = Array.from(imported.items)[0];
+	kept.name = "x";
+	await service.recordUpdated(kept, { name: "x" }, {}, "player");
+	assert.equal(state(imported).wounds[0], 2);
+	assert.equal(imported.own.has(old.id) && imported.own.size, 1);
+	// A deleted actor's copies are dropped, so one imported again under the same ID starts clean.
+	service.forgetRecords(imported.uuid);
+	imported.own.clear();
+	const again = imported.add(record(imported, 4));
+	service.learnRecords(imported);
+	await service.recordUpdated(again, { name: "y" }, {}, "player");
+	assert.equal(state(imported).wounds[0], 4);
+	// A token that is linked or pointed at another actor is no longer described by its copies.
+	const linkToken = { uuid: "Scene.s.Token.p", actorLink: true, actor: token, _source: {} };
+	service.tokenUpdated(linkToken, { actorLink: true }, {}, "player");
+	own.name = "z";
+	await service.recordUpdated(own, { name: "z" }, {}, "player");
+	assert.equal(state(token).wounds[0], 9);
+});
+
+test("a record touched while a change is being read is put back before the change is written", async () => {
+	const actor = makeActor("Actor.inflight");
+	await service.submitWoundOperation(actor, set(2, 0));
+	await service.submitWoundOperation(actor, set(9, 2));
+	const taken = Array.from(actor.items).at(-1), kept = structuredClone(taken.flags.maelstrom.woundJournal);
+	// The deletion arrives while the commit's read of the items is on its way back.
+	const { get } = CONFIG.Item.documentClass.database;
+	let undone;
+	CONFIG.Item.documentClass.database.get = async (...args) => {
+		CONFIG.Item.documentClass.database.get = get;
+		actor.own.delete(taken.id);
+		undone = service.recordDeleted(taken, {}, "player");
+		return get(...args);
+	};
+	await service.submitWoundOperation(actor, set(1, 2)).catch(() => {});
+	await undone;
+	assert.deepEqual(Array.from(actor.items)[1].flags.maelstrom.woundJournal, kept);
+	assert.equal(state(actor).wounds[0], 9);
+});
+
 test("an item that is not a record cannot occupy the next revision and refuse every change", async () => {
 	const actor = makeActor("Actor.squat");
 	await service.submitWoundOperation(actor, set(2, 0));
@@ -376,6 +451,7 @@ test("an item that is not a record cannot occupy the next revision and refuse ev
 test("a token's deleted or changed copy of a base record is restored, by the hook or by repair", async () => {
 	const base = makeActor("Actor.tb");
 	for (const value of [2, 3, 4]) base.add(record(base, value));
+	service.learnRecords(base);
 	const token = makeActor("Scene.s.Token.tomb.Actor.tb", { base });
 	const [, middle] = Array.from(base.items);
 	assert.equal(state(token).wounds[0], 4);

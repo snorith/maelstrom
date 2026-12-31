@@ -159,10 +159,12 @@ A player owns their character, so the server accepts their creating, changing or
 deleting a journal record from the console. Every GM client keeps a copy of each record,
 taken when the world loads and whenever a GM writes one. When a player touches a
 character's records, by an item call or through an update of the actor or token, the
-active GM compares them with its copies and warns: a forged or batch-created record
+active GM compares them with its copies and warns: a record it saw a player create
 is removed, a changed or deleted record is recreated from the copy, a stray item
 holding the next record's ID is cleared, and a token's altered or removed copy of a
-base record is discarded so it inherits the actor's record again. This needs a
+base record is discarded so it inherits the actor's record again. A record the
+client holds no copy of is never removed or rewritten: the GM is warned and checks
+History. A GM's own import or token reset replaces the copies. This needs a
 connected GM. Tampering done while no GM client is running is not undone: an
 inconsistent history is repaired from the sheet, and a consistent forgery is
 indistinguishable from a real record. Other raw

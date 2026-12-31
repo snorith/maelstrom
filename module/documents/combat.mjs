@@ -19,40 +19,55 @@ const card = msg => msg?.flags?.maelstrom?.exchange;
 const owner = (actor,user) => user?.isGM || (user && actor.testUserPermission(user,"OWNER"));
 /*
  * A card's author can delete it, conceal it or rewrite its roll after seeing the
- * result, and the server allows it. So the active GM keeps its own record of each
- * card as it was posted, in a world setting that players cannot write, and a card
- * that no longer matches is withdrawn. Nothing here trusts the card as it is now.
+ * result, and the server allows it. So the active GM keeps its own record, in a
+ * world setting that players cannot write: each attack as it was posted, and the
+ * defence that was selected for it at the moment that defence was posted. An
+ * attack that no longer matches is void. A selected defence that no longer
+ * matches is withdrawn, and only a GM rolls it again. Nothing here trusts a card
+ * as it is now. Attacks posted with no GM connected are recorded as found when
+ * one returns; until then, and for any attack the GM has no record of, only a GM
+ * can roll the defence.
  */
 const LEDGER = "exchangeLedger", LEDGER_SIZE = 300;
-let ledger;
-// Only the active GM writes, so only its working copy can be ahead of the setting.
+let ledger, ledgerQueued = false;
 const records = () => ledger ?? game.settings.get(SYSTEM_ID,LEDGER) ?? {};
-const print = message => JSON.stringify([card(message),message.author?.id,!!message.blind,message.whisper ?? [],
+// The stored ID, which survives the deletion of the user.
+const authorId = message => { const author = message._source?.author ?? message.author; return author?.id ?? author ?? null; };
+const print = message => JSON.stringify([card(message),authorId(message),!!message.blind,message.whisper ?? [],
 	(message.rolls ?? []).map(roll => roll.total)]);
-let ledgerWrite = Promise.resolve();
-function note(id, entry) { noteAll([[id,entry]]); }
-/** Record several cards with one write. An absent entry forgets the card. */
-function noteAll(entries) {
+const intact = recorded => { const message = game.messages.get(recorded.id); return !!message && print(message) === recorded.print; };
+/** Record attacks, keeping each one's place. Several changes in one tick make one write. */
+function note(id, entry) {
 	const all = {...records()};
-	for (const [id,entry] of entries) {
-		delete all[id];
-		if (entry) all[id] = entry;
-	}
-	ledger = Object.fromEntries(Object.entries(all).slice(-LEDGER_SIZE));
-	const value = ledger;
-	ledgerWrite = ledgerWrite.then(() => game.settings.set(SYSTEM_ID,LEDGER,value))
-		.catch(error => console.error("Maelstrom | Could not record a combat card", error))
+	if (entry) all[id] = entry;
+	else delete all[id];
+	// Withdrawn cards are counted apart, so that posting many cards cannot push one out.
+	const keep = flag => Object.keys(all).filter(key => !!(all[key].void || all[key].defence?.warned) === flag).slice(-LEDGER_SIZE);
+	const kept = new Set([...keep(true),...keep(false)]);
+	ledger = Object.fromEntries(Object.entries(all).filter(([key]) => kept.has(key)));
+	if (ledgerQueued) return;
+	ledgerQueued = true;
+	queueMicrotask(async () => {
+		ledgerQueued = false;
+		const value = ledger;
+		try { await game.settings.set(SYSTEM_ID,LEDGER,value); }
+		catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
 		// The working copy only covers a write that is still on its way.
-		.then(() => { if (ledger === value) ledger = undefined; });
+		if (ledger === value) ledger = undefined;
+	});
 }
 /** An attack deleted, altered or posted again by a player cannot be defended or resolved. */
 function requireIntact(message) {
-	if (records()[message.id]?.withdrawn) throw new Error(game.i18n.localize("MAELSTROM.combat.staleAttack"));
+	if (records()[message.id]?.void) throw new Error(game.i18n.localize("MAELSTROM.combat.staleAttack"));
 }
-/** Whether the defence first rolled for this attack was withdrawn: only a GM rolls it again. */
-function defenceWithdrawn(message, target) {
-	return !!Object.values(records()).find(({card:def,author}) => def.stage === "defence" && def.parent === message.id
-		&& def.actor === target.uuid && def.replaces === undefined && owner(target,game.users.get(author)))?.withdrawn;
+/**
+ * Whether only a GM may roll this attack's defence: the selected one was deleted
+ * or changed, or the GM holds no record of the attack at all. An unrecorded
+ * attack costs a GM roll and never gives a player a second one.
+ */
+function gmOnlyDefence(message) {
+	const entry = records()[message.id];
+	return !entry || (!!entry.defence && !intact(entry.defence));
 }
 
 // Follow-ups inherit the exact recipients, even if the active GM list changes.
@@ -148,11 +163,12 @@ export async function attack(actor, item, counter = null) {
 // reply in chat order is eligible, even when both posted before broadcast.
 function selectedDefence(message,target) {
 	let selected;
-	const gmOnly = defenceWithdrawn(message,target), known = records();
+	const recorded = records()[message.id]?.defence, gmOnly = gmOnlyDefence(message);
 	for (const reply of game.messages.values()) {
 		const def = card(reply);
-		// A defence withdrawn after it was rolled is not rolled again by its player.
-		if ((gmOnly && !reply.author?.isGM) || known[reply.id]?.withdrawn) continue;
+		// A defence withdrawn after it was rolled is not rolled again by its player,
+		// and no other card takes the place of the one the GM recorded.
+		if (gmOnly ? !reply.author?.isGM : recorded && def?.replaces === undefined && reply.id !== recorded.id) continue;
 		if (def?.stage !== "defence" || def.parent !== message.id || def.actor !== target.uuid
 			|| def.edition !== edition() || !owner(target,reply.author) || !reply.isContentVisible
 			|| message.blind !== reply.blind || JSON.stringify(message.whisper) !== JSON.stringify(reply.whisper)) continue;
@@ -174,7 +190,7 @@ async function defend(message, stale) {
 	if (!target.isOwner || f.free) return;
 	requireIntact(message);
 	requireSelection(message,target,stale);
-	if ((stale || defenceWithdrawn(message,target)) && !game.user.isGM) return;
+	if ((stale || gmOnlyDefence(message)) && !game.user.isGM) return;
 	const data = await ask(stale ? game.i18n.format("MAELSTROM.combat.replaceDefenceFor", { name: target.name })
 		: game.i18n.format("MAELSTROM.combat.defendFor", { name: target.name }),select("weapon",game.i18n.localize("MAELSTROM.combat.weaponOrShield"),{"":game.i18n.localize("MAELSTROM.combat.noWeapon"),...choices(target)},"")
 		+ number("situation",game.i18n.localize("MAELSTROM.combat.defenceModifierIncludingAnySplit"),0,-1000,1000),game.i18n.localize("MAELSTROM.combat.rollDefence"));
@@ -366,7 +382,7 @@ export function renderExchange(message,html) {
 	try {
 		const {target} = binding(original);
 		requireIntact(original);
-		if (!target.isOwner || (!resolving && !game.user.isGM && defenceWithdrawn(original,target))) return;
+		if (!target.isOwner || (!resolving && !game.user.isGM && gmOnlyDefence(original))) return;
 		const first = selectedDefence(original,target);
 		if (!resolving && first) return;
 		if (f.stage === "defence" && first?.id !== message.id) return;
@@ -385,60 +401,92 @@ export function renderExchange(message,html) {
 	html.append(button);
 }
 
-const exchangeCard = message => ["attack","defence"].includes(card(message)?.stage);
-// A copy: core merges later changes into the live flags.
-const entryFor = message => ({card:structuredClone(card(message)),author:message.author?.id,print:print(message)});
+const stageOf = message => card(message)?.stage;
+const attackEntry = message => ({author:authorId(message),print:print(message)});
+const warnWithdrawn = (key, user, attack) => ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn." + key, {
+	user: escapeHTML(user?.name ?? ""), name: escapeHTML(fromUuidSync(card(attack)?.target ?? "")?.name ?? "")
+}),{permanent:true});
 
-function withdraw(id, known, key, user) {
-	note(id,{...known,withdrawn:true});
-	const attack = known.card.stage === "attack" ? known.card : records()[known.card.parent]?.card;
-	ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn." + key, {
-		user: escapeHTML(user?.name ?? ""), name: escapeHTML(fromUuidSync(attack?.target ?? known.card.actor ?? "")?.name ?? "")
-	}),{permanent:true});
+/** Record the defence that is selected for an attack, once. */
+function recordDefence(attack) {
+	const entry = records()[attack?.id];
+	if (!entry || entry.void || entry.defence) return;
+	try {
+		const reply = selectedDefence(attack,binding(attack).target);
+		if (reply) note(attack.id,{...entry,defence:{id:reply.id,print:print(reply)}});
+	} catch { /* An attack that cannot be resolved has no defence to record. */ }
 }
 
-/** The active GM records each exchange card as it is posted. */
+/** The active GM records each attack as it is posted, and the defence selected for it. */
 export function recordExchange(message, userId) {
-	if (!isActiveGM() || !exchangeCard(message)) return;
+	if (!isActiveGM()) return;
+	if (stageOf(message) === "defence") return recordDefence(game.messages.get(card(message).parent));
+	if (stageOf(message) !== "attack") return;
 	const known = records()[message.id], user = game.users.get(userId);
 	// An ID seen before is a card deleted and posted again, perhaps with another roll.
-	if (known && !user?.isGM) withdraw(message.id,known,"attack",user);
-	else note(message.id,entryFor(message));
+	if (known && !user?.isGM) {
+		note(message.id,{...known,void:true});
+		return warnWithdrawn("attack",user,message);
+	}
+	learnAttack(message);
 }
 
-/** A recorded card was changed, or deleted when `changes` is absent. */
+/** A card was changed, or deleted when `changes` is absent. */
 export function watchExchange(message, changes, userId) {
-	const known = isActiveGM() ? records()[message.id] : null;
-	if (!known) return;
-	const user = game.users.get(userId);
-	// A GM's own change or deletion is deliberate, and becomes the record.
-	if (user?.isGM) return note(message.id,!changes ? null : known.withdrawn ? known : entryFor(message));
-	if (known.withdrawn || (changes && print(message) === known.print)) return;
-	withdraw(message.id,known,known.card.stage === "defence" ? "defence" : changes ? "attack" : "attackDeleted",user);
+	if (!isActiveGM()) return;
+	const all = records(), known = all[message.id], user = game.users.get(userId);
+	const parent = Object.keys(all).find(id => all[id].defence?.id === message.id);
+	if (user?.isGM) {
+		// A GM's own change or deletion is deliberate, and becomes the record.
+		if (known) note(message.id,!changes ? null : known.void ? known : {...known,...attackEntry(message)});
+		if (parent) note(parent,{...all[parent],defence:changes ? {id:message.id,print:print(message)} : undefined});
+		return;
+	}
+	if (known && !known.void && !(changes && print(message) === known.print)) {
+		note(message.id,{...known,void:true});
+		warnWithdrawn(changes ? "attack" : "attackDeleted",user,changes ? message : {flags:{maelstrom:{exchange:JSON.parse(known.print)[0]}}});
+	}
+	if (parent && !all[parent].defence.warned && !(changes && print(message) === all[parent].defence.print)) {
+		note(parent,{...records()[parent],defence:{...all[parent].defence,warned:true}});
+		warnWithdrawn("defence",user,game.messages.get(parent));
+	}
+	// A message turned into a card by an update is recorded as if it had just been posted.
+	if (!changes || known || parent || !/maelstrom/.test(JSON.stringify(changes))) return;
+	if (stageOf(message) === "defence") recordDefence(game.messages.get(card(message).parent));
+	else if (stageOf(message) === "attack") learnAttack(message);
 }
 
-/** Cards deleted or changed while no GM was connected are found when one returns. */
+function learnAttack(message) {
+	if (!records()[message.id]) try { binding(message); note(message.id,attackEntry(message)); } catch { return; }
+	recordDefence(message);
+}
+
+/** Catch up when a GM arrives: cards deleted or changed meanwhile are found, and new attacks recorded. */
 export function auditExchanges() {
 	if (!isActiveGM()) return;
-	const known = records(), changed = [];
-	for (const [id,entry] of Object.entries(known)) {
-		const message = game.messages.get(id);
-		if (!entry.withdrawn && !(message && print(message) === entry.print)) changed.push([id,{...entry,withdrawn:true}]);
+	let count = 0;
+	for (const [id,entry] of Object.entries(records())) {
+		if (!entry.void && !intact({id,print:entry.print})) {
+			note(id,{...entry,void:true});
+			count++;
+		} else if (entry.defence && !entry.defence.warned && !intact(entry.defence)) {
+			note(id,{...entry,defence:{...entry.defence,warned:true}});
+			count++;
+		}
 	}
-	const count = changed.length;
-	// Cards posted with no GM connected. Only recent ones: an old card that was dropped is not learnt again.
-	const recent = Array.from(game.messages.values()).filter(exchangeCard).slice(-LEDGER_SIZE);
-	changed.push(...recent.filter(message => !known[message.id]).map(message => [message.id,entryFor(message)]));
-	if (changed.length) noteAll(changed);
+	// Only recent cards: an old attack that was dropped is not learnt again.
+	Array.from(game.messages.values()).filter(message => stageOf(message) === "attack").slice(-LEDGER_SIZE).forEach(learnAttack);
 	if (count) ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn.offline",{count}),{permanent:true});
 }
 
 // Every client redraws the cards a withdrawal affects, so a Defend button is not left behind.
+// A newly recorded attack is redrawn too: its Defend button waits for the record.
 const redrawn = new Set();
 export function ledgerChanged(value) {
-	for (const [id,known] of Object.entries(value ?? {})) {
-		if (!known.withdrawn || redrawn.has(id)) continue;
-		redrawn.add(id);
-		for (const message of [game.messages.get(id),game.messages.get(known.card.parent)]) if (message) ui.chat?.updateMessage?.(message);
+	for (const [id,entry] of Object.entries(value ?? {})) {
+		const state = id + !!entry.void + !!entry.defence?.warned;
+		if (redrawn.has(state)) continue;
+		redrawn.add(state);
+		for (const message of [game.messages.get(id),game.messages.get(entry.defence?.id)]) if (message) ui.chat?.updateMessage?.(message);
 	}
 }
