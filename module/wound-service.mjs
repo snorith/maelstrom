@@ -128,7 +128,9 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 			stands: () => dependencyStands(requires),
 			clear: async (id) => {
 				checkConnection();
+				// Never an accident: it is a record stripped of its content, or an item placed to block changes.
 				console.warn(`Maelstrom | Removing item ${id} of "${actor.name}": it occupies the ID of the next wound record.`);
+				ui.notifications.warn(game.i18n.format("MAELSTROM.wounds.journal.strayCleared", { name: escapeHTML(actor.name) }), { permanent: true });
 				await actor.deleteEmbeddedDocuments("Item", [id]);
 			}
 		}, actor.uuid, request);
@@ -252,6 +254,15 @@ export function repairWoundJournal(actor) {
 const repairing = { maelstromRepair: true, renderSheet: false };
 // Items players created in this session. One of these that is or becomes a record is a forgery.
 const witnessed = new Set();
+// IDs seen holding a record. Used only to notice a record emptied by a write that leaves no trace
+// of what it held: if this is incomplete a warning is missed, and nothing else depends on it.
+const seenRecords = new Set();
+/** Note the records an actor holds. Called when the world loads and as records appear. */
+export function noteRecords(actor) {
+	for (const item of actor?.items ?? []) if (journalEntry(item)) seenRecords.add(witnessKey(actor, item.id));
+}
+const wasRecord = (actor, id) => seenRecords.has(witnessKey(actor, id))
+	|| (!!actor.parent?.baseActor && seenRecords.has(witnessKey(actor.parent.baseActor, id)));
 const witnessKey = (actor, id) => `${actor.uuid}.${id}`;
 /** A GM replaced the documents under this UUID: what players made there before is no longer known. */
 export function forgetWitnessed(uuid) {
@@ -306,6 +317,7 @@ const removeForged = (item) => async () => {
 export function recordCreated(item, _options, userId) {
 	if (!onActor(item)) return;
 	const key = witnessKey(item.parent, item.id);
+	if (journalEntry(item)) seenRecords.add(key);
 	if (byGM(userId)) return void witnessed.delete(key);
 	witnessed.add(key);
 	if (journalEntry(item) && isActiveGM()) return undoTamper(item.parent, userId, removeForged(item));
@@ -314,9 +326,11 @@ export function recordCreated(item, _options, userId) {
 /** A player changed a record, or turned an item into one. Only an item this client saw the player create is removed. */
 export function recordUpdated(item, changes, _options, userId) {
 	if (!onActor(item) || byGM(userId) || !isActiveGM()) return;
-	const touched = writesKey(changes, "flags") && /maelstrom/.test(JSON.stringify(changes));
+	// A whole-flags replacement says nothing of what was there, so an item known as a record counts too.
+	const flags = Object.entries(changes ?? {}).filter(([key]) => key.replace(/^(?:==|-=)/, "") === "flags");
+	const touched = flags.some(([key, value]) => /maelstrom/.test(key + JSON.stringify(value ?? null)));
 	const record = journalEntry(item);
-	if (!record && !touched) return;
+	if (!record && !touched && !(flags.length && wasRecord(item.parent, item.id))) return;
 	if (record && witnessed.has(witnessKey(item.parent, item.id))) return undoTamper(item.parent, userId, removeForged(item));
 	warnTamper("tamperUnknown", item.parent, userId);
 }

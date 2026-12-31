@@ -129,3 +129,20 @@ have both; v14 alone covers most risk.
 - Edit HP in the token HUD. Type `1e` in a wound field. Open a compendium character. Each must explain itself and write nothing.
 - Corrupt a journal in a disposable world, then use Repair history on a linked actor and an unlinked token. Confirm a pending request from another browser is rejected afterwards.
 - Undo an attack while its counterattack is being resolved.
+
+## December 2026 review fixes (Foundry 13 and 14)
+
+None of this has been run in a live world. Do the first two before anything else: the automated tests have no chat log.
+
+- With a GM and two players connected, attack a player's token. The defender must see **Defend** within a moment, without reloading. Repeat with a private GM roll and a blind roll.
+- Reload the GM in the middle of an exchange. No "combat cards were deleted or changed" warning may appear, and the exchange must still resolve. Repeat with Dice So Nice or another dice module enabled.
+- As the defender, roll a bad defence and delete the card; then repeat hiding it with Conceal. The GM is warned, the player gets no second Defend, and a GM can roll the defence. Reveal the card again: the GM's roll still counts.
+- As the attacker, conceal and reveal the attack card after rolling. The GM is warned and the attack cannot be resolved.
+- Resolve a critical defence into a counterattack, delete the original attack card as its author, and resolve the counterattack. Then undo the counterattack and its parent and try Correction: it must refuse.
+- Scroll far up a long chat log after a reload, then post an attack. Old cards must not jump to the bottom.
+- From a player's console delete the newest wound record of their character (`actor.items` holds them as `equipment`). The GM is warned and the wounds do not change. Create one: it is removed. Rewrite one: the GM is warned and nothing is deleted.
+- On an unlinked token, delete a wound record inherited from its actor from a player's console. It returns.
+- Open a world last saved by v0.3.3 that has wounds. They must show their old values.
+- Drag an attribute to the hotbar as a player. As GM, drag the same attribute: a new macro of the GM's own must be made.
+- Rename a weapon on its item sheet while it is drag-sorted on the character sheet. The typed text must stay. Open the notes editor, have another user change the item, close the editor: the notes are current.
+- Two owners save different biography text at the same moment. The second is asked; both answers work.

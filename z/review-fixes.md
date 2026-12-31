@@ -188,3 +188,12 @@ while that client is still loading, with only a passive GM connected, is not not
 A GM's reroll of a
 withdrawn defence is a new roll. Correction of a counterattack has no check after the write for a parent
 undone in the same instant. Restoring a token's deleted copy depends on core's `restoreDocuments`.
+Also known, none reproduced in a live world: a player may be able to open that loading window by sending
+activity for an offline, higher-ranked GM account (traced in the server code only); a GM's scene import
+that replaces tokens may leave the list of player-made items stale; a private attack posted before a user
+was made a GM is refused; after a reply lost in a short disconnect a GM's client can show an unreadable
+history until it reloads; a failed save of item notes loses the typed text; the whole card record is
+written and sent to every client for each card, and its size has not been measured; a record emptied on an
+unlinked token's own history after a reload is noticed only when the next change clears it.
+Live checks are listed at the end of `z/phase-7-checklist.md`. They do not block merging to `develop`.
+They do block a release.

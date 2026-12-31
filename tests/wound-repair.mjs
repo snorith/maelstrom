@@ -332,6 +332,26 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.match(warnings.pop(), /cannot be put back automatically/);
 	warnings.length = 0;
 
+	// A record emptied by replacing all its flags leaves no trace of what it held. The GM is still told,
+	// and again when the next change clears the emptied item out of the way.
+	const hollow = makeActor("Actor.emptied");
+	await service.submitWoundOperation(hollow, set(2, 0));
+	await service.submitWoundOperation(hollow, set(9, 2));
+	const emptied = Array.from(hollow.items).at(-1);
+	delete emptied.flags;
+	for (const changes of [{ flags: {} }, { "==flags": {} }]) {
+		await service.recordUpdated(emptied, changes, {}, "player");
+		assert.match(warnings.pop(), /cannot be put back automatically/);
+	}
+	const other = hollow.add({ _id: "rope", type: "equipment", name: "Rope" });
+	await service.recordUpdated(other, { flags: { other: { x: 1 } } }, {}, "player");
+	assert.equal(warnings.length, 0, "another module's flag on an ordinary item is not reported");
+	hollow.own.delete(other.id);
+	assert.equal(state(hollow).wounds[0], 2);
+	await service.submitWoundOperation(hollow, set(4, 2));
+	assert.match(warnings.join(), /held the place of Hero's next wound record/);
+	warnings.length = 0;
+
 	// A GM's import replaces the items: an ID a player once used there is a real record now.
 	const imported = makeActor("Actor.imported");
 	const squat = record(imported, 4);

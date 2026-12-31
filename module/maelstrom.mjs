@@ -21,7 +21,7 @@ import { CharacterData } from "./data/character-data.mjs";
 import { AbilityData } from "./data/ability-data.mjs";
 import { WeaponData } from "./data/weapon-data.mjs";
 import { EquipmentData } from "./data/equipment-data.mjs";
-import { registerWoundService, forgetWitnessed, recordCreated, recordUpdated, recordDeleted, actorItemsUpdated, tokenUpdated } from "./wound-service.mjs";
+import { registerWoundService, forgetWitnessed, noteRecords, recordCreated, recordUpdated, recordDeleted, actorItemsUpdated, tokenUpdated } from "./wound-service.mjs";
 import { registerMigrationSetting, migrateWorld } from "./migrations.mjs";
 import { MaelstromActor } from "./documents/actor.mjs";
 import { MaelstromItem } from "./documents/item.mjs";
@@ -68,6 +68,7 @@ Hooks.once("init", () => {
 	Hooks.on("deleteItem", recordDeleted);
 	Hooks.on("updateActor", actorItemsUpdated);
 	Hooks.on("updateToken", tokenUpdated);
+	Hooks.on("createActor", (actor) => noteRecords(actor));
 	for (const type of ["Actor", "Token", "Scene"]) Hooks.on(`delete${type}`, (document) => forgetWitnessed(document.uuid));
 
 	const { Actors, Items } = foundry.documents.collections;
@@ -134,6 +135,7 @@ function registerSystemSettings() {
 Hooks.once("ready", () => {
 	registerWoundService();
 	seedRounds();
+	for (const actor of game.actors) noteRecords(actor);
 	auditExchanges();
 	return migrateWorld();
 });
