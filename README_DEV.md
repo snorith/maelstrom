@@ -130,8 +130,8 @@ again. It has no time limit: a deletion that is only slow could land on later re
 repair; the resulting gap fails closed and can be repaired again.
 
 Item `_preCreate` refuses journal records that the coordinator did not propose. A modified client can
-skip that check, so the active GM also removes a record its client saw a player create, unless later
-records that are not themselves a player's already follow it: then it only warns. If no GM is connected
+skip that check, so the active GM also removes a record its client saw a player create, unless the
+history reads with it and would not without it (valid records were built on it): then it only warns. If no GM is connected
 at the time, nothing removes it.
 
 Direct numeric `actor.update()` is rejected once the actor has journal records.

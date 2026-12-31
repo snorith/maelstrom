@@ -333,8 +333,13 @@ const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => ke
 const removeForged = (item) => async () => {
 	const actor = item.parent;
 	if (actor.items.get(item.id) !== item || !witnessed.has(witnessKey(actor, item.id))) return null;
-	// It stays only when the history reads with it and would not without the player-made records:
-	// then valid records were built on it, and removing it would break them all.
+	// It stays only when the history reads with it and would not without it and the player-made
+	// records after it: then valid records were built on it, and removing it would break them all.
+	const { scope, revision } = journalEntry(item);
+	const fromHere = (other) => {
+		const entry = journalEntry(other);
+		return entry?.scope === scope && entry.revision >= revision && witnessed.has(witnessKey(actor, other.id));
+	};
 	const reads = (without) => {
 		try {
 			readWoundJournal(Array.from(actor.items).filter((other) => !without(other)).map((other) => other._source ?? other),
@@ -342,7 +347,7 @@ const removeForged = (item) => async () => {
 			return true;
 		} catch { return false; }
 	};
-	if (reads(() => false) && !reads((other) => witnessed.has(witnessKey(actor, other.id)))) return "tamperKept";
+	if (reads(() => false) && !reads(fromHere)) return "tamperKept";
 	await actor.deleteEmbeddedDocuments("Item", [item.id], repairing());
 	return "tamperRemoved";
 };

@@ -392,6 +392,12 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(Array.from(built.items).length, 2);
 	assert.match(warnings.pop(), /could not be undone|cannot be|check/i);
 
+	// A later forgery on that same history is still removed: only the record that is relied on stays.
+	const third = built.add(record(built, 40));
+	await service.recordCreated(third, {}, "player");
+	assert.equal(state(built).wounds[0], 6);
+	assert.equal(Array.from(built.items).length, 2);
+	assert.match(warnings.pop(), /has been removed/);
 	// A malformed record placed under a made-up ID breaks the history. Later valid records are no reason to keep it.
 	const junk = structuredClone(Array.from(built.items)[0].toObject());
 	junk._id = "madeupid00000000";
