@@ -174,7 +174,7 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 			if (stored !== biography.drawn && stored !== text) {
 				const replace = await this.#replaceBiography();
 				stored = this.actor.system.biography;
-				biography.before = replace ? "" : `${stored}<hr>`;
+				biography.before = replace || !stored ? "" : `${stored}<hr>`;
 			}
 			// Whole texts already offered to this user. A shorter text is not "contained" in a longer one:
 			// it may be the other owner's deletion.
@@ -193,7 +193,8 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				if (replace && now === saved) break;
 				const kept = now === saved ? crossed : replace || now === crossed ? now : `${crossed}<hr>${now}`;
 				merged.add(crossed).add(now);
-				biography.before = `${kept}<hr>`;
+				// Nothing precedes this user's text when what was kept is empty.
+				biography.before = kept ? `${kept}<hr>` : "";
 				stored = now;
 			}
 			biography.unsent = false;

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { i18n, labels } from "./helpers/i18n.mjs";
 import { test } from "node:test";
-import { attack, renderExchange, postRoll, recordExchange, watchExchange, auditExchanges, correct } from "../module/documents/combat.mjs";
+import { attack, renderExchange, postRoll, recordExchange, watchExchange, auditExchanges, ledgerChanged, correct } from "../module/documents/combat.mjs";
 import { dependencyStands } from "../module/wound-service.mjs";
 import { WoundOperationError } from "../module/wound-operations.mjs";
 import { nextWoundRevision, readWoundJournal } from "../module/wound-journal.mjs";
@@ -598,4 +598,27 @@ test("a card is checked against its record wherever it is used, and old records 
 	const next=await f.attack();
 	game.user=f.foe;
 	assert.ok(f.button(next),"new attacks are recorded as before");
+});
+
+test("a card is drawn again on every client when its record changes, also by a GM's edit of the card",async () => {
+	const t=table();
+	t.dice.push(40);
+	const struck=await t.attack();
+	const drawn=[];
+	ui.chat={updateMessage:m=>drawn.push(m.id)};
+	document.querySelector=()=>({});
+	const stored=()=>game.settings.get(null,"exchangeLedger");
+	ledgerChanged(stored());
+	assert.deepEqual(drawn,[struck.id],"the Defend button waits for the record");
+	ledgerChanged(stored());
+	assert.equal(drawn.length,1,"an unchanged record draws nothing");
+	// A GM reveals the card. Each client drew it against the old record, and refused it.
+	struck.blind=true;
+	game.user=t.foe;
+	assert.equal(t.button(struck),undefined);
+	await t.change(struck,{blind:true},"gm");
+	ledgerChanged(stored());
+	assert.equal(drawn.length,2,"the card is drawn again once the GM's edit is recorded");
+	game.user=t.foe;
+	assert.ok(t.button(struck));
 });

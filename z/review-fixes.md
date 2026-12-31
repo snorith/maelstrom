@@ -214,4 +214,10 @@ Disputed: "private rolls are exposed by the card record". The server has no code
 `ChatMessage#visible` is decided on the client. Every client already holds every private card, so the
 record shows a player with a console nothing new. No GM-only store was built: Foundry has none.
 Documented, not changed: a token repair discards the token's copies of base records before the epoch.
-
+Found while checking those fixes: a player-made record was kept whenever a higher revision followed it
+(now only when the history reads with it and not without it); a card whose record changed with a GM's edit
+was not drawn again on other clients, which the new comparison would have turned into a missing Defend
+button; keeping both biographies when the other was cleared added an empty section.
+New limits: a player-made record that valid records were built on stays and is built on further; an
+unreadable parent history holds a counterattack until a GM repairs it; the check after restoring a token's
+copies has not been run against live core.

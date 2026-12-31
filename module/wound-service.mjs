@@ -335,7 +335,10 @@ const removeForged = (item) => async () => {
 	if (actor.items.get(item.id) !== item || !witnessed.has(witnessKey(actor, item.id))) return null;
 	// It stays only when the history reads with it and would not without it and the player-made
 	// records after it: then valid records were built on it, and removing it would break them all.
-	const { scope, revision } = journalEntry(item);
+	// Its content may have been stripped while this waited: then it is no longer a record.
+	const record = journalEntry(item);
+	if (!record) return null;
+	const { scope, revision } = record;
 	const fromHere = (other) => {
 		const entry = journalEntry(other);
 		return entry?.scope === scope && entry.revision >= revision && witnessed.has(witnessKey(actor, other.id));

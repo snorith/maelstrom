@@ -512,12 +512,14 @@ export function auditExchanges() {
 
 // Every client redraws the cards a withdrawal affects, so a Defend button is not left behind.
 // A newly recorded attack is redrawn too: its Defend button waits for the record.
-const redrawn = new Set();
+// So is one whose record changed with a GM's edit of the card: every client compares the two,
+// and the card was last drawn against the old record.
+const redrawn = new Map();
 export function ledgerChanged(value) {
 	for (const [id,entry] of Object.entries(value ?? {})) {
-		const state = id + !!entry?.void + !!entry?.defence?.warned;
-		if (!entry || redrawn.has(state)) continue;
-		redrawn.add(state);
+		const state = JSON.stringify(entry);
+		if (!entry || redrawn.get(id) === state) continue;
+		redrawn.set(id,state);
 		// Only a card that is on screen: core would append an old one to the end of the log.
 		for (const message of [game.messages.get(id),game.messages.get(entry.defence?.id)]) {
 			if (message && document.querySelector?.(`.chat-message[data-message-id="${message.id}"]`)) ui.chat?.updateMessage?.(message);

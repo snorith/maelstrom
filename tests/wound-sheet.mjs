@@ -449,6 +449,13 @@ test("two biographies saved at the same moment are both kept, or the later write
 		await save(`mine ${cut.length}`);
 		assert.equal(asked, 1, "a shorter text is not taken to be included already");
 	}
+	// Keeping both when the other owner cleared the text adds no empty section.
+	answer = null;
+	crossing = "";
+	await save("mine kept");
+	assert.ok(!updates.at(-1).includes("<hr><hr>") && !updates.at(-1).startsWith("<hr>"), updates.at(-1));
+	crossing = "theirs";
+	await save("mine again");
 	answer = null;
 	await save("mine");
 	asked = 1;

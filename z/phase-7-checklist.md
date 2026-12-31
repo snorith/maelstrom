@@ -135,6 +135,7 @@ have both; v14 alone covers most risk.
 None of this has been run in a live world. Do the first two before anything else: the automated tests have no chat log.
 
 - With a GM and two players connected, attack a player's token. The defender must see **Defend** within a moment, without reloading. Repeat with a private GM roll and a blind roll.
+- Post a private GM attack against a player's token, then as GM use Reveal to Everyone on the card. The defender must see **Defend** within a moment, without reloading.
 - Reload the GM in the middle of an exchange. No "combat cards were deleted or changed" warning may appear, and the exchange must still resolve. Repeat with Dice So Nice or another dice module enabled.
 - As the defender, roll a bad defence and delete the card; then repeat hiding it with Conceal. The GM is warned, the player gets no second Defend, and a GM can roll the defence. Reveal the card again: the GM's roll still counts.
 - As the attacker, conceal and reveal the attack card after rolling. The GM is warned and the attack cannot be resolved.
