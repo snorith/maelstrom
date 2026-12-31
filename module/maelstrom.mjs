@@ -94,6 +94,7 @@ function registerSystemSettings() {
 	game.settings.register(SYSTEM_ID, "exchangeLedger", {
 		scope: "world", config: false, type: Object, default: {}, onChange: ledgerChanged
 	});
+	game.settings.register(SYSTEM_ID, "exchangeFloor", { scope: "world", config: false, type: Number, default: 0 });
 	game.settings.register(SYSTEM_ID, "autoRounds", {
 		name: "MAELSTROM.settings.autoRounds.name",
 		hint: "MAELSTROM.settings.autoRounds.hint",

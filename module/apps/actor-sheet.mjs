@@ -176,6 +176,9 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				stored = this.actor.system.biography;
 				biography.before = replace ? "" : `${stored}<hr>`;
 			}
+			// Whole texts already offered to this user. A shorter text is not "contained" in a longer one:
+			// it may be the other owner's deletion.
+			const merged = new Set();
 			for (;;) {
 				const saved = (biography.before ?? "") + text;
 				const crossed = await this.#storeBiography(saved);
@@ -183,12 +186,13 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				if (saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
 				// Two owners can each save before seeing the other's text. The server keeps
 				// the later save, and that writer alone has seen both, so it is asked here.
-				if (crossed === undefined || crossed === stored || saved.includes(crossed)) break;
+				if (crossed === undefined || crossed === stored || crossed === saved || merged.has(crossed)) break;
 				const replace = await this.#replaceBiography();
 				// Someone may have saved again while the question was open: that text is kept too.
 				const now = this.actor.system.biography;
 				if (replace && now === saved) break;
-				const kept = now === saved ? crossed : replace || now.includes(crossed) ? now : `${crossed}<hr>${now}`;
+				const kept = now === saved ? crossed : replace || now === crossed ? now : `${crossed}<hr>${now}`;
+				merged.add(crossed).add(now);
 				biography.before = `${kept}<hr>`;
 				stored = now;
 			}

@@ -175,6 +175,10 @@ test("repair follows the broken history's own ancestor, not the stream with the 
 	const other = chain("Actor.z", [3]);
 	const unknown = planRepair([...a, ...other, ...c], [], "Actor.c", baseline);
 	assert.deepEqual([unknown.state, unknown.uncertain], [{ ...baseline }, true]);
+	// Only a later record of the character's own survives: the stored numbers predate its history.
+	const lone = chain("Actor.lone", [4, 5]).slice(1);
+	const alone = planRepair(lone, [], "Actor.lone", baseline);
+	assert.deepEqual([alone.state, alone.uncertain], [{ ...baseline }, true]);
 	// A parent that is itself partly unreadable gives its last readable state.
 	c[0].flags.maelstrom.woundJournal.parentScope = "Actor.b";
 	b[1].flags.maelstrom.woundJournal.state.wounds[0] = 50;

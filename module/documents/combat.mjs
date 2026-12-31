@@ -27,9 +27,22 @@ const owner = (actor,user) => user?.isGM || (user && actor.testUserPermission(us
  * as it is now. Attacks posted with no GM connected are recorded as found when
  * one returns. Until then, and for any attack the GM has no record of, nothing is
  * offered: a fresh attack is needed.
+ *
+ * The record is no more private than the cards: the server sends every chat
+ * message, whispered or blind, to every client, and only the client hides it.
+ * What a card held is dropped from the record once the card is withdrawn.
  */
-const LEDGER = "exchangeLedger", LEDGER_SIZE = 300, SPENT_SIZE = 2000;
-let ledger, ledgerQueued = false;
+const LEDGER = "exchangeLedger", FLOOR = "exchangeFloor", LEDGER_SIZE = 300, SPENT_SIZE = 2000;
+let ledger, ledgerQueued = false, raised = 0;
+// The server stamps this and ignores a client's value, so an author cannot move it.
+const createdAt = message => message?._stats?.createdTime ?? 0;
+// No attack created at or before this is learnt: older spent records have been forgotten.
+const floor = () => Math.max(raised,game.settings.get(SYSTEM_ID,FLOOR) ?? 0);
+// A withdrawn card's content is no longer compared with anything, so it is not kept.
+function lean(entry) {
+	const {print:_card,...attack} = entry, {print:_reply,...defence} = entry.defence ?? {};
+	return {...(entry.void ? attack : entry),...(entry.defence?.warned && {defence})};
+}
 const records = () => ledger ?? game.settings.get(SYSTEM_ID,LEDGER) ?? {};
 // The stored ID, which survives the deletion of the user.
 const authorId = message => { const author = message._source?.author ?? message.author; return author?.id ?? author ?? null; };
@@ -39,14 +52,19 @@ const intact = recorded => { const message = game.messages.get(recorded.id); ret
 /** Record attacks, keeping each one's place. Several changes in one tick make one write. */
 function note(id, entry) {
 	const all = {...records()};
-	if (entry) all[id] = entry;
-	else delete all[id];
+	all[id] = entry && lean(entry);
 	// Withdrawn cards are counted apart, so that posting many cards cannot push one out.
 	const keep = flag => Object.keys(all).filter(key => all[key] && !!(all[key].void || all[key].defence?.warned) === flag).slice(-LEDGER_SIZE);
 	const kept = new Set([...keep(true),...keep(false)]);
 	// An attack that no longer fits is remembered as spent: it can never be learnt again as new.
 	const spent = new Set(Object.keys(all).filter(key => !kept.has(key)).slice(-SPENT_SIZE));
 	ledger = Object.fromEntries(Object.entries(all).filter(([key]) => kept.has(key) || spent.has(key)).map(([key,value]) => [key,kept.has(key) ? value : 0]));
+	// A spent record that is forgotten leaves a boundary behind, so its card is still never learnt as new.
+	const forgotten = Math.max(0,...Object.keys(all).filter(key => !kept.has(key) && !spent.has(key)).map(key => createdAt(game.messages.get(key))));
+	if (forgotten > floor()) {
+		raised = forgotten;
+		Promise.resolve(game.settings.set(SYSTEM_ID,FLOOR,forgotten)).catch(error => console.error("Maelstrom | Could not record the oldest usable attack", error));
+	}
 	if (ledgerQueued) return;
 	ledgerQueued = true;
 	queueMicrotask(async () => {
@@ -65,7 +83,8 @@ function note(id, entry) {
  */
 function requireIntact(message) {
 	const entry = records()[message.id];
-	if (!entry || entry.void) throw new Error(game.i18n.localize("MAELSTROM.combat.staleAttack"));
+	// The card is compared again here: this client may hold the altered card before the GM's withdrawal of it.
+	if (!entry || entry.void || !intact({id:message.id,print:entry.print})) throw new Error(game.i18n.localize("MAELSTROM.combat.staleAttack"));
 }
 /** Whether only a GM may roll this attack's defence: the selected one was deleted or changed. */
 function gmOnlyDefence(message) {
@@ -179,7 +198,8 @@ function selectedDefence(message,target) {
 		// Only a GM can supersede the selected roll. A second replacement
 		// racing the first refers to the old ID and cannot win.
 		// The roll a GM replacement named may be the one that was withdrawn.
-		if (def.replaces === undefined || (gmOnly && !selected)) selected ??= reply;
+		// So may the recorded one be, when the GM first saw the exchange with a replacement already made.
+		if (def.replaces === undefined || (gmOnly && !selected) || reply.id === recorded?.id) selected ??= reply;
 		else if (selected && reply.author.isGM && def.replaces === selected.id) selected = reply;
 	}
 	return selected;
@@ -406,7 +426,7 @@ export function renderExchange(message,html) {
 }
 
 const stageOf = message => card(message)?.stage;
-const attackEntry = message => ({author:authorId(message),print:print(message)});
+const attackEntry = message => ({print:print(message)});
 const warnWithdrawn = (key, user, attack) => ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn." + key, {
 	user: escapeHTML(user?.name ?? ""), name: escapeHTML(fromUuidSync(card(attack)?.target ?? "")?.name ?? "")
 }),{permanent:true});
@@ -463,6 +483,7 @@ function learnAttack(message) {
 	const known = records()[message.id];
 	if (known === 0) return;
 	if (!known) {
+		if (floor() && !(createdAt(message) > floor())) return;
 		// The record is what makes the attack usable, so it is checked without one.
 		try { binding(message); } catch { return; }
 		note(message.id,attackEntry(message));

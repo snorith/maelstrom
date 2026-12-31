@@ -24,9 +24,9 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	const gm={id:"gm",isGM:true},player={id:"player"},foe={id:"foe"};
 	const messages=new Map(),warnings=[],dialogs=[],prompts=[],dice=[40,80,12];
 	// The GM's record of each attack is covered by its own tests below: here every attack has one.
-	const userSettings={characterSheet:1,messageMode:"public",exchangeLedger:new Proxy({},{get:()=>({})})};
-	globalThis.game={i18n,messages,release:{generation:14},user:player,users:{activeGM:gm},socket:{connected:true},
-		settings:{get:(_,key)=>userSettings[key]}};
+	const userSettings={characterSheet:1,messageMode:"public",exchangeLedger:{}};
+	globalThis.game={i18n,messages,release:{generation:14},user:player,users:{activeGM:gm,get:id=>({gm,player,foe})[id]},socket:{connected:true},
+		settings:{get:(_,key)=>userSettings[key],set:async(_,key,value)=>{ userSettings[key]=value; }}};
 	globalThis.foundry={utils:{escapeHTML:s=>String(s).replaceAll("&","&amp;").replaceAll("<","&lt;")},applications:{api:{DialogV2:{wait:options=>{
 		prompts.push(options);
 		assert.ok(dialogs.length,"unexpected prompt");
@@ -41,6 +41,10 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 		async toMessage(data){
 			const m={...data,rolls:[this],author:game.user,id:"m"+messages.size,whisper:[],isContentVisible:true};
 			messages.set(m.id,m);
+			const user=game.user;
+			game.user=gm;
+			try { recordExchange(m,m.author.id); } finally { game.user=user; }
+			await new Promise(setImmediate);
 			return m;
 		}
 	};
@@ -91,8 +95,7 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	assert.equal(button(second),undefined);
 	token.actor=target;
 	first.flags.maelstrom.exchange.outcome="criticalsuccess";
-	await button(second).click();
-	assert.match(warnings.pop(),/Roll or target changed/);
+	assert.equal(button(second),undefined,"an attack that no longer matches the GM's record offers nothing");
 	first.flags.maelstrom.exchange.outcome="forged";
 	assert.equal(button(second),undefined,"an unknown outcome is refused before any rules lookup");
 	first.flags.maelstrom.exchange.outcome="success";
@@ -168,9 +171,14 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	await button(defence).click();
 	const free=Array.from(messages.values()).at(-1);
 	assert.equal(target.items[1].flags.maelstrom.woundJournal.request.operation.counter,free.id);
+	// A second free-attack card, recorded like the first, is still not the one the parent granted.
 	const orphan={...free,id:"loser"};
+	messages.set(orphan.id,orphan);
+	recordExchange(orphan,orphan.author.id);
+	await new Promise(setImmediate);
 	await button(orphan).click();
 	assert.match(warnings.pop(),/no confirmed parent/);
+	messages.delete(orphan.id);
 	dialogs.push({}, {formula:"3d6",armour:"2"},{damage:"10",bleed:"1",stun:"0"});
 	await button(free).click();
 	assert.deepEqual(warnings,[]);
@@ -218,15 +226,17 @@ let posted=0;
 function table() {
 	const gm={id:"gm",isGM:true,name:"GM",targets:[]},player={id:"player",name:"Ann"},foe={id:"foe",name:"Bob"};
 	const messages=new Map(),warnings=[],dialogs=[],dice=[];
-	let stored={};
+	let stored={},lowest=0;
+	// The stored histories, as the GM's commit reads them.
+	const reads=async actor=>({items:actor.items,baseline});
 	// The active GM's client sees every card as it is posted.
 	// Its record reaches the other clients through the world setting, a moment later.
 	const asGM=async fn=>{ const user=game.user; game.user=gm; try { fn(); } finally { game.user=user; } await new Promise(setImmediate); };
 	const users=new Map([gm,player,foe].map(u=>[u.id,u]));
 	users.activeGM=gm;
 	globalThis.game={i18n,messages,release:{generation:14},user:player,users,socket:{connected:true},
-		settings:{get:(_,key)=>({characterSheet:1,messageMode:"public",exchangeLedger:stored})[key],
-			set:async(_,key,value)=>{ stored=value; }}};
+		settings:{get:(_,key)=>({characterSheet:1,messageMode:"public",exchangeLedger:stored,exchangeFloor:lowest})[key],
+			set:async(_,key,value)=>{ key==="exchangeLedger" ? stored=value : lowest=value; }}};
 	globalThis.foundry={utils:{escapeHTML:String},applications:{api:{DialogV2:{wait:()=>{
 		assert.ok(dialogs.length,"unexpected prompt");
 		return dialogs.shift();
@@ -238,7 +248,7 @@ function table() {
 		constructor(formula){this.formula=formula;}
 		async evaluate(){this.total=dice.shift();return this;}
 		async toMessage(data){
-			const m={...data,rolls:[this],author:game.user,id:"w"+(++posted),whisper:[],isContentVisible:true,
+			const m={...data,rolls:[this],author:game.user,id:"w"+(++posted),whisper:[],isContentVisible:true,_stats:{createdTime:posted},
 				async update(change){ for (const [path,value] of Object.entries(change)) path.split(".").reduce((o,k,i,keys)=>i===keys.length-1?o[k]=value:o[k]??={},m); }};
 			messages.set(m.id,m);
 			if (!gm.away) await asGM(()=>recordExchange(m,m.author.id));
@@ -256,7 +266,7 @@ function table() {
 			async applyWoundOperation(operation,options){
 				// The GM's commit refuses a change whose dependency no longer stands.
 				this.sent.push(options);
-				if (!await dependencyStands(options?.requires)) throw new WoundOperationError("dependencyUndone");
+				if (!await dependencyStands(options?.requires,reads)) throw new WoundOperationError("dependencyUndone");
 				this.items.push(nextWoundRevision(this.head(),{id:"withdrawn-request-"+id+this.items.length,senderId:"gm",operation}));
 			}};
 		actor.token={documentName:"Token",uuid:"Scene.s.Token."+id,actor,name:id};
@@ -274,7 +284,7 @@ function table() {
 		actor.items.push(nextWoundRevision(head,{id:"withdrawn-undo-"+actor.id+actor.items.length,senderId:"gm",operation:{type:"encounter",
 			event:"undo:"+last.revision,revision:last.revision,before:head.state,after:last.before,label:"Undo"}}));
 	};
-	return {gm,player,foe,messages,warnings,dialogs,dice,source,target,button,undo,asGM,
+	return {gm,player,foe,messages,warnings,dialogs,dice,source,target,button,undo,asGM,reads,baseline,
 		change:(m,changes,userId)=>asGM(()=>watchExchange(m,changes,userId)),
 		defend:async(card,die,user)=>{
 			game.user=user; dice.push(die); dialogs.push({weapon:"",situation:"0"});
@@ -404,9 +414,15 @@ test("an attack altered or posted again is void, and a deleted parent card canno
 	await assert.rejects(correct(t.source,head,head.history.last),/no confirmed parent/);
 	assert.equal(t.source.head().state.wounds[0],0);
 	// A write still waiting from before the parent was undone is refused by the GM's commit.
-	assert.equal(await dependencyStands(t.source.sent.at(-1).requires),false);
+	assert.equal(await dependencyStands(t.source.sent.at(-1).requires,t.reads),false);
 	assert.equal(await dependencyStands(undefined),true);
-	assert.equal(await dependencyStands({actor:t.target.uuid,event:"attack:nothing",counter:free.id}),false);
+	assert.equal(await dependencyStands({actor:t.target.uuid,event:"attack:nothing",counter:free.id},t.reads),false);
+	// The undo is read from storage, not from this client's copy, which can lag behind it.
+	const lagging=async actor=>({items:actor.items.slice(0,-1),baseline:t.baseline});
+	assert.equal(await dependencyStands(t.source.sent.at(-1).requires,lagging),true,"the same check on a stale copy would pass");
+	// A parent history that cannot be read shows no undo: the request waits, and is not refused for good.
+	const broken=async actor=>({items:actor.items.slice(1),baseline:t.baseline});
+	await assert.rejects(dependencyStands(t.source.sent.at(-1).requires,broken),{code:"dependencyUnreadable"});
 });
 
 test("a second card, a junk card, a card made by update or a flood of cards cannot bring a defence back",async () => {
@@ -534,4 +550,52 @@ test("an attack the GM holds no record of is worth nothing to a player, however 
 	assert.match(w.warnings.pop(),/Bob deleted or changed a defence roll/);
 	game.user=w.foe;
 	assert.equal(w.button(hit),undefined);
+});
+
+test("a card is checked against its record wherever it is used, and old records are never forgotten into new attacks",async () => {
+	// This client holds the altered card before the active GM's withdrawal of it has arrived.
+	const t=table();
+	t.dice.push(40);
+	const struck=await t.attack();
+	const reply=await t.defend(struck,60,t.foe);
+	game.user=t.gm;
+	assert.ok(t.button(reply));
+	struck.rolls=[{total:1}];
+	assert.equal(t.button(reply),undefined,"an altered attack is not resolved by any client");
+	game.user=t.foe;
+	assert.equal(t.button(struck),undefined);
+
+	// The exchange is first seen with a GM's replacement already made: the replacement is the defence.
+	const late=table();
+	late.dice.push(40);
+	late.gm.away=true;
+	const card=await late.attack();
+	const exchange={stage:"defence",parent:card.id,weapon:"",actor:late.target.uuid,outcome:"fail",situation:0,threshold:50,edition:1};
+	const reply1={id:"old"+(++posted),author:late.foe,rolls:[{total:90}],whisper:[],isContentVisible:true,flags:{maelstrom:{exchange}}};
+	const reply2={id:"new"+(++posted),author:late.gm,rolls:[{total:30}],whisper:[],isContentVisible:true,
+		flags:{maelstrom:{exchange:{...exchange,outcome:"success",replaces:reply1.id}}}};
+	late.messages.set(reply1.id,reply1).set(reply2.id,reply2);
+	late.gm.away=false;
+	await late.asGM(auditExchanges);
+	game.user=late.gm;
+	assert.ok(late.button(reply2),"the recorded replacement resolves");
+	assert.equal(late.button(reply1),undefined);
+	game.user=late.foe;
+	assert.equal(late.button(card),undefined,"and the attack does not offer Defend again");
+
+	// More cards than the record of spent attacks holds: the oldest is still not learnt again.
+	const f=table();
+	f.dice.push(40);
+	const old=await f.attack();
+	await f.defend(old,90,f.foe);
+	for (let i=0;i<2400;i++) { f.dice.push(50); await f.attack(); }
+	for (const m of Array.from(f.messages.values())) if (m.flags.maelstrom.exchange.stage === "defence") f.messages.delete(m.id);
+	await f.change(old,{flags:{other:{x:1}}},"player");
+	await f.asGM(auditExchanges);
+	game.user=f.foe;
+	assert.equal(f.button(old),undefined,"a forgotten attack does not return with a fresh Defend");
+	f.dice.push(40);
+	const next=await f.attack();
+	game.user=f.foe;
+	assert.ok(f.button(next),"new attacks are recorded as before");
 });

@@ -1,5 +1,6 @@
 {
   "MAELSTROM.wounds.coordinator.unsupportedActor": "Wounds cannot be changed on a character in a compendium. Import the character first.",
+  "MAELSTROM.wounds.coordinator.dependencyUnreadable": "The wound history of the character whose attack allowed this counterattack cannot be read, so the counterattack is waiting. Repair that history on the Combat Desk, then retry.",
   "MAELSTROM.wounds.coordinator.dependencyUndone": "The attack that allowed this counterattack has been undone, so the counterattack was not applied.",
   "MAELSTROM.wounds.coordinator.historyReset": "The GM repaired this character's wound history after you made this change, so it was not applied. Check the current wounds and make it again if it is still needed.",
   "MAELSTROM.wounds.coordinator.connectionLost": "The connection was lost before this finished. If Repair history is still offered, run it again. It is safe to repeat.",

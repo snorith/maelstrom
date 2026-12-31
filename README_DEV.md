@@ -112,7 +112,10 @@ The GM encounter operation also stores bounded combat metadata in revisions. Its
 offers only **Repair history**. It stores the last state that still replays, plus a new
 `flags.maelstrom.woundEpoch`, and then deletes the records. The order matters, and nothing is
 deleted unless the new epoch was really stored: if deletion is
-interrupted the journal is still invalid and the repair can be run again. Requests carry the epoch
+interrupted the journal is still invalid and the repair can be run again. One step comes before the
+epoch, for a token only: its own copies and deletions of its base actor's records are discarded, which
+shows the base actor's records again. Those copies are never valid, and when discarding them is enough
+no epoch is written, because no request needs retiring. Repair stops if core did not restore them. Requests carry the epoch
 they were made under. One from before the repair is rejected as `historyReset`, because its receipt is
 gone and it could otherwise apply twice. A token repair deletes only records in its own delta, and is
 refused while the base actor's history is invalid. A repaired token keeps its own numbers and no
@@ -127,8 +130,9 @@ again. It has no time limit: a deletion that is only slow could land on later re
 repair; the resulting gap fails closed and can be repaired again.
 
 Item `_preCreate` refuses journal records that the coordinator did not propose. A modified client can
-skip that check, so the active GM also removes a record created by a player, unless later revisions
-already follow it. If no GM is connected at the time, nothing removes it.
+skip that check, so the active GM also removes a record its client saw a player create, unless later
+records that are not themselves a player's already follow it: then it only warns. If no GM is connected
+at the time, nothing removes it.
 
 Direct numeric `actor.update()` is rejected once the actor has journal records.
 Unrelated document edits and injury notes still work normally. Imports/exports must

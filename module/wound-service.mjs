@@ -13,7 +13,7 @@ const inFlight = new Set();
 const retryTimers = new Map();
 const actorQueues = new Map();
 let connection = new AbortController();
-const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending"]);
+const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending", "dependencyUnreadable"]);
 // Never applied and never retried: the request is finished with an explanation.
 const rejectedCodes = new Set(["invalidOperation", "invalidRequest", "historyReset", "dependencyUndone"]);
 const isCompendium = (uuid) => !!uuid?.startsWith("Compendium.");
@@ -75,16 +75,19 @@ async function readJournal(actor) {
  * record: `{ actor, event, counter }`. It travels beside the operation, which
  * is stored and replayed and so keeps its shape.
  */
-export async function dependencyStands(requires) {
+export async function dependencyStands(requires, read = readJournal) {
 	if (requires === undefined || requires === null) return true;
 	if (![requires.actor, requires.event, requires.counter].every((value) => typeof value === "string" && value.length <= 256)) return false;
 	const actor = await resolveActor(requires.actor);
 	if (!actor) return false;
-	try {
-		const head = readWoundJournal(Array.from(actor.items, (item) => item._source ?? item), actor.uuid,
-			actor.system._source.wounds, legacyTokenWoundOverrides(actor));
-		return counterStands(head, requires);
-	} catch { return false; }
+	// Read from storage, like the commit itself: this client's copy can lag behind an undo.
+	// A failed read is retried by the caller.
+	const { items, baseline, overrides } = await read(actor);
+	let head;
+	// A history that cannot be read does not show an undo. The request waits for a GM, and is not refused.
+	try { head = readWoundJournal(items, actor.uuid, baseline, overrides); }
+	catch { throw codeError("dependencyUnreadable"); }
+	return counterStands(head, requires);
 }
 
 // The database acknowledgement can disappear on a brief disconnect. Bound
@@ -125,7 +128,10 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 				return canEdit(actor, request.senderId, request.operation);
 			},
 			isCurrent: () => epochOf(actor) === epoch,
-			stands: () => dependencyStands(requires),
+			stands: () => {
+				checkConnection();
+				return dependencyStands(requires);
+			},
 			clear: async (id) => {
 				checkConnection();
 				// Never an accident: it is a record stripped of its content, or an item placed to block changes.
@@ -202,6 +208,11 @@ async function startTokenHistory(actor, { bloodloss }) {
  * Replace an unreadable history with its last readable numbers. The numbers and
  * the new epoch are stored first: if deletion is then interrupted the history is
  * still invalid, and running the repair again gives the same result.
+ *
+ * One step comes before the epoch: a token's own copies and deletions of its base
+ * actor's records are discarded. They are never valid, discarding them only shows
+ * the base actor's records again, and when that alone mends the history no request
+ * needs retiring, so no epoch is written.
  */
 export function repairWoundJournal(actor) {
 	return enqueue(actor, () => untilDisconnect(async (signal) => {
@@ -229,6 +240,7 @@ export function repairWoundJournal(actor) {
 		}
 		if (signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("connectionLost");
 		await actor.deleteEmbeddedDocuments("Item", records.map((item) => item._id), { maelstromRepair: true });
+		resetRecords(actor);
 		changed(actor);
 		if (actor.system.woundJournalError) throw codeError("invalidJournal");
 		if (state && actor.parent) await startTokenHistory(actor, state);
@@ -251,7 +263,8 @@ export function repairWoundJournal(actor) {
  *  - A record a player deletes is created again from the deleted document.
  *  - A record a player rewrites cannot be put back. The GM is told to check History.
  */
-const repairing = { maelstromRepair: true, renderSheet: false };
+// Core writes each operation's own details into the options it is given, so every call gets its own object.
+const repairing = () => ({ maelstromRepair: true, renderSheet: false });
 // Items players created in this session. One of these that is or becomes a record is a forgery.
 const witnessed = new Set();
 // IDs seen holding a record. Used only to notice a record emptied by a write that leaves no trace
@@ -261,12 +274,21 @@ const seenRecords = new Set();
 export function noteRecords(actor) {
 	for (const item of actor?.items ?? []) if (journalEntry(item)) seenRecords.add(witnessKey(actor, item.id));
 }
+const hadRecords = (actor) => Array.from(seenRecords).some((key) => key.startsWith(`${actor.uuid}.`));
+function forgetKeys(set, uuid) {
+	for (const key of Array.from(set)) if (key.startsWith(`${uuid}.`)) set.delete(key);
+}
+/** The actor's records were replaced or removed by a GM: the IDs they used mean nothing now. */
+function resetRecords(actor) {
+	forgetKeys(seenRecords, actor.uuid);
+	noteRecords(actor);
+}
 const wasRecord = (actor, id) => seenRecords.has(witnessKey(actor, id))
 	|| (!!actor.parent?.baseActor && seenRecords.has(witnessKey(actor.parent.baseActor, id)));
 const witnessKey = (actor, id) => `${actor.uuid}.${id}`;
 /** A GM replaced the documents under this UUID: what players made there before is no longer known. */
 export function forgetWitnessed(uuid) {
-	for (const key of Array.from(witnessed)) if (key.startsWith(`${uuid}.`)) witnessed.delete(key);
+	forgetKeys(witnessed, uuid);
 }
 
 /**
@@ -277,8 +299,10 @@ export function forgetWitnessed(uuid) {
 async function discardCopies(actor, ids) {
 	const delta = actor.parent.delta.collections.items;
 	const copies = ids.filter((id) => !delta.isTombstone(id));
-	if (copies.length) await actor.deleteEmbeddedDocuments("Item", copies, repairing);
+	if (copies.length) await actor.deleteEmbeddedDocuments("Item", copies, repairing());
 	await delta.restoreDocuments(ids);
+	// Core returns normally when a hook refuses the restore, which leaves the gap in place.
+	if (ids.some((id) => delta.manages(id) || !actor.items.has(id))) throw codeError("repairNotStored");
 }
 
 const names = (actor, userId) => ({ name: escapeHTML(actor.name), user: escapeHTML(game.users.get(userId)?.name ?? "") });
@@ -309,7 +333,13 @@ const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => ke
 const removeForged = (item) => async () => {
 	const actor = item.parent;
 	if (actor.items.get(item.id) !== item || !witnessed.has(witnessKey(actor, item.id))) return null;
-	await actor.deleteEmbeddedDocuments("Item", [item.id], repairing);
+	// Later records that are not forgeries themselves were built on this one: removing it would break them all.
+	const { scope, revision } = journalEntry(item);
+	if (actor.items.some((other) => {
+		const entry = journalEntry(other);
+		return entry?.scope === scope && entry.revision > revision && !witnessed.has(witnessKey(actor, other.id));
+	})) return "tamperKept";
+	await actor.deleteEmbeddedDocuments("Item", [item.id], repairing());
 	return "tamperRemoved";
 };
 
@@ -348,9 +378,9 @@ export function recordDeleted(item, _options, userId) {
 			// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
 			if (actor.items.has(item.id)) {
 				if (!witnessed.has(witnessKey(actor, item.id))) return "tamperKept";
-				await actor.deleteEmbeddedDocuments("Item", [item.id], repairing);
+				await actor.deleteEmbeddedDocuments("Item", [item.id], repairing());
 			}
-			const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing, keepId: true });
+			const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing(), keepId: true });
 			if (!made?.length) throw new Error("The record could not be put back.");
 		}
 		return "tamperRestored";
@@ -360,8 +390,15 @@ export function recordDeleted(item, _options, userId) {
 /** Items written through an update of their actor fire no item hook, so what changed is not known. */
 export function actorItemsUpdated(actor, changes, _options, userId) {
 	if (!writesKey(changes, "items")) return;
-	if (byGM(userId)) forgetWitnessed(actor.uuid);
-	else if (isActiveGM()) warnTamper("tamperUnknown", actor, userId);
+	const held = hadRecords(actor);
+	if (byGM(userId)) {
+		forgetWitnessed(actor.uuid);
+		return resetRecords(actor);
+	}
+	// A player's ordinary Import Data arrives this way too. It is reported only when records
+	// are involved: the actor was seen holding some, or holds some now.
+	noteRecords(actor);
+	if (isActiveGM() && (held || hadRecords(actor))) warnTamper("tamperUnknown", actor, userId);
 }
 
 /** An unlinked token's records can be written through the token. */

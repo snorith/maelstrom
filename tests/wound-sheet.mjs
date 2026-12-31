@@ -441,6 +441,17 @@ test("two biographies saved at the same moment are both kept, or the later write
 	assert.equal(asked, 1, "the writer whose save landed second is asked");
 	assert.deepEqual(updates, ["mine", "theirs<hr>mine"]);
 	assert.equal(sheet.actor.system.biography, "theirs<hr>mine");
+	// The other owner cleared the text, or cut it down to part of this save: still a change to ask about.
+	for (const cut of ["", "mine"]) {
+		asked = 0;
+		answer = "mine";
+		crossing = cut;
+		await save(`mine ${cut.length}`);
+		assert.equal(asked, 1, "a shorter text is not taken to be included already");
+	}
+	answer = null;
+	await save("mine");
+	asked = 1;
 	// Choosing to replace leaves the save as it is.
 	answer = "mine";
 	crossing = "theirs again";

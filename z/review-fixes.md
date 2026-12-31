@@ -197,3 +197,21 @@ written and sent to every client for each card, and its size has not been measur
 unlinked token's own history after a reload is noticed only when the next change clears it.
 Live checks are listed at the end of `z/phase-7-checklist.md`. They do not block merging to `develop`.
 They do block a release.
+
+### Second outside review (31 December 2026)
+
+Fixed, each with a test: a card is compared with its record on every client whenever it is used; the
+counterattack's parent is read from storage, and an unreadable parent history holds the request
+(`dependencyUnreadable`) and does not refuse it; each Foundry operation gets its own options object; repair
+stops when core did not restore a token's copies; a replacement defence that was already made when the GM
+first saw the exchange is the defence; forgotten spent records leave a creation-time boundary
+(`exchangeFloor`); repair warns when none of a character's own records can be read; a biography that the
+other owner shortened or cleared is a conflict; a player-made record that valid records follow is not
+removed; a player's Import Data on a character with no wound records is not reported; the unused author
+field is gone from the card record, and a withdrawn card's content is dropped from it.
+Disputed: "private rolls are exposed by the card record". The server has no code that reads `whisper`
+(`dist/` in 13.351 and 14.365), it broadcasts every document change to every socket, and
+`ChatMessage#visible` is decided on the client. Every client already holds every private card, so the
+record shows a player with a console nothing new. No GM-only store was built: Foundry has none.
+Documented, not changed: a token repair discards the token's copies of base records before the epoch.
+

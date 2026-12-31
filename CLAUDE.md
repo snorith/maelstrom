@@ -89,7 +89,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   branch from inherited history. Keep all revisions, including conflict outcomes:
   deleting old receipts would make delayed requests unsafe. No automatic compaction.
   The one exception is `repairWoundJournal`, for an invalid journal only: it changes the
-  actor's `woundEpoch` first, so requests made before the repair are rejected.
+  actor's `woundEpoch` first, so requests made before the repair are rejected. Before
+  that, a token's own copies and deletions of its base actor's records are discarded
+  (never valid, and it writes no epoch when that alone mends the history).
   `inheritedHead` picks the stream a copy or token starts from. Streams of a token's
   former Represented Actor are ignored; anything ambiguous fails closed.
   No leases/release/recovery for journal operations. Reload/reconnect resumes pending
@@ -105,9 +107,13 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   posted, in the hidden `exchangeLedger` world setting, which players cannot write. An
   attack that stops matching its record is void; a recorded defence that stops matching
   is withdrawn and rolled again only by a GM. No other card can take a recorded one's place.
-  An attack with no record cannot be defended or resolved at all, and an evicted record is
-  kept as spent so it is never learnt again: a lost record must never be worth anything
-  to a player. `module/ability-rolls.mjs` adapts Foundry visibility modes,
+  An attack with no record cannot be defended or resolved at all, and every client
+  compares the card with its record again whenever it is used. An evicted record is
+  kept as spent, and when spent records are forgotten the `exchangeFloor` setting keeps
+  the server's creation time of the newest one: no older attack is learnt again. A lost
+  record must never be worth anything to a player. The record is not private storage:
+  the server sends every chat message to every client, whispered or not, and Foundry
+  has no world storage that players cannot read. `module/ability-rolls.mjs` adapts Foundry visibility modes,
   dice fulfilment, roll presentation and macros. `module/roll-target.mjs`
   supplies the named target terms for both sheet rolls and combat. Keep `module/rolls.mjs` free of
   Foundry imports. Its shared d100 bands drive previews and outcomes. Rolls ≥96

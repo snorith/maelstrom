@@ -207,9 +207,11 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 	const named = others.find(({ head }) => head.scope === parent);
 	if (named) return { state: named.head.state };
 	// A named stream that cannot be read leaves no way to tell which other history is the right one.
+	// Nor do records of the character's own of which none can be read: what remains is at best
+	// the numbers stored before its first record.
 	try {
 		const { state } = readWoundJournal([...others.flatMap(({ items }) => items), ...inherited], scope, baseline, overrides);
-		return parent ? { state, uncertain: true } : { state };
+		return parent || streams.has(scope) ? { state, uncertain: true } : { state };
 	}
 	catch { return { state: canonical(baseline), uncertain: true }; }
 }

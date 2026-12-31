@@ -362,6 +362,36 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	real.name = "x";
 	await service.recordUpdated(real, { name: "x" }, {}, "player");
 	assert.equal(state(imported).wounds[0], 4, "a valid record is never removed");
+	// A player's ordinary Import Data writes the items of a character with no records: nothing is reported.
+	const fresh = makeActor("Actor.fresh");
+	fresh.add({ _id: "rope", type: "equipment", name: "Rope" });
+	warnings.length = 0;
+	await service.actorItemsUpdated(fresh, { items: [{ _id: "rope" }] }, {}, "player");
+	assert.equal(warnings.length, 0, "an import that touches no record is not tampering");
+	// One that brings records with it is.
+	fresh.add(record(fresh, 3));
+	await service.actorItemsUpdated(fresh, { items: [] }, {}, "player");
+	assert.match(warnings.pop(), /cannot be put back automatically/);
+	// So is one that wipes the records the actor was seen to hold.
+	fresh.own.clear();
+	await service.actorItemsUpdated(fresh, { "==items": [] }, {}, "player");
+	assert.match(warnings.pop(), /cannot be put back automatically/);
+
+	// A record a player made while this client was not the active GM, and that valid records now follow,
+	// is not removed later: that would break every record after it.
+	const built = makeActor("Actor.built");
+	users.activeGM = null;
+	const base1 = built.add(record(built, 5));
+	await service.recordCreated(base1, {}, "player");
+	users.activeGM = gm;
+	await service.submitWoundOperation(built, set(6, 5));
+	warnings.length = 0;
+	base1.name = "y";
+	await service.recordUpdated(base1, { name: "y" }, {}, "player");
+	assert.equal(state(built).wounds[0], 6);
+	assert.equal(Array.from(built.items).length, 2);
+	assert.match(warnings.pop(), /could not be undone|cannot be|check/i);
+
 	// Anything a GM does is left alone, and an actor's other updates are not reported.
 	warnings.length = 0;
 	await service.actorItemsUpdated(actor, { name: "x" }, {}, "player");
@@ -401,6 +431,14 @@ test("a token's deleted or changed copy of a base record is restored, by the hoo
 	assert.equal(service.woundStatus(token), "ready");
 	assert.equal(state(token).wounds[0], 4);
 	assert.deepEqual(token.log, [], "nothing is stored or deleted when restoring is enough");
+	// Core returns normally when a hook refuses the restore. Repair stops there and deletes nothing.
+	token.drop(middle.id);
+	const copies = token.parent.delta.collections.items, restore = copies.restoreDocuments;
+	copies.restoreDocuments = async () => [];
+	await assert.rejects(service.repairWoundJournal(token), { code: "repairNotStored" });
+	assert.deepEqual(token.log, [], "the token's own records are not deleted on top of an unclosed gap");
+	copies.restoreDocuments = restore;
+	assert.equal(await service.repairWoundJournal(token), true);
 	// With a GM connected the deletion is undone as it happens.
 	token.drop(middle.id);
 	warnings.length = 0;
