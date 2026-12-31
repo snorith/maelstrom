@@ -14,7 +14,7 @@
   "MAELSTROM.wounds.journal.tamperRestored": "{user} changed or deleted a wound record for {name} outside the wound controls. It has been put back as it was.",
   "MAELSTROM.wounds.journal.tamperRemoved": "{user} changed a wound record for {name} outside the wound controls. The record has been removed. Check the wounds: the latest change to them may be lost.",
   "MAELSTROM.wounds.journal.tamperKept": "{user} changed the wound history for {name} outside the wound controls, and it could not be put back. Check the wounds, and use Repair history if it is offered.",
-  "MAELSTROM.wounds.journal.tamperUnknown": "{user} changed {name}'s items in a way that touches the wound history, and this client has no earlier copy to compare. Nothing was changed. Check History on the Combat Desk.",
+  "MAELSTROM.wounds.journal.tamperUnknown": "{user} changed {name}'s wound history outside the wound controls. It cannot be put back automatically. Check History on the Combat Desk and correct the wounds, or repair the history if it is reported as unreadable.",
   "MAELSTROM.wounds.journal.foreignKept": "A wound record for {name} was created outside the wound controls and later changes build on it. Review the wound history.",
   "MAELSTROM.wounds.tokenEdit": "Hit points come from recorded wounds. Use the wound controls on the character sheet or Combat Desk.",
   "MAELSTROM.sheet.biography.conflict": "Biography changed",

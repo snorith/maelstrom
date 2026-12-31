@@ -21,7 +21,7 @@ import { CharacterData } from "./data/character-data.mjs";
 import { AbilityData } from "./data/ability-data.mjs";
 import { WeaponData } from "./data/weapon-data.mjs";
 import { EquipmentData } from "./data/equipment-data.mjs";
-import { registerWoundService, learnRecords, learnTokens, forgetRecords, recordCreated, recordUpdated, recordDeleted, actorItemsUpdated, tokenUpdated } from "./wound-service.mjs";
+import { registerWoundService, forgetWitnessed, recordCreated, recordUpdated, recordDeleted, actorItemsUpdated, tokenUpdated } from "./wound-service.mjs";
 import { registerMigrationSetting, migrateWorld } from "./migrations.mjs";
 import { MaelstromActor } from "./documents/actor.mjs";
 import { MaelstromItem } from "./documents/item.mjs";
@@ -67,11 +67,8 @@ Hooks.once("init", () => {
 	Hooks.on("updateItem", recordUpdated);
 	Hooks.on("deleteItem", recordDeleted);
 	Hooks.on("updateActor", actorItemsUpdated);
-	Hooks.on("createActor", (actor) => learnRecords(actor));
-	Hooks.on("createToken", (token) => learnTokens([token]));
-	Hooks.on("createScene", (scene) => learnTokens(scene.tokens));
 	Hooks.on("updateToken", tokenUpdated);
-	for (const type of ["Actor", "Token", "Scene"]) Hooks.on(`delete${type}`, (document) => forgetRecords(document.uuid));
+	for (const type of ["Actor", "Token", "Scene"]) Hooks.on(`delete${type}`, (document) => forgetWitnessed(document.uuid));
 
 	const { Actors, Items } = foundry.documents.collections;
 	Actors.registerSheet(SYSTEM_ID, MaelstromCharacterSheet, {
@@ -137,8 +134,6 @@ function registerSystemSettings() {
 Hooks.once("ready", () => {
 	registerWoundService();
 	seedRounds();
-	for (const actor of game.actors) learnRecords(actor);
-	for (const scene of game.scenes) learnTokens(scene.tokens);
 	auditExchanges();
 	return migrateWorld();
 });

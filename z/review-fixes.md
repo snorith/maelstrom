@@ -156,30 +156,26 @@ A whole-repository review plus findings pasted from other reviewers. Fixed, each
 1. Wounds from v0.3.3 worlds were read as zero: their slots are stored under `"[0]"`-style keys.
 2. A hotbar shortcut reused any macro carrying the system's flag, so a player's script could run as the GM.
    Only the user's own macro with the exact command is reused.
-3. Only a created journal record was put back. Each GM client now keeps its own copy of every record, and
-   the active GM makes a character's records match the copies whenever a player touches them: changed,
-   deleted, batch-created, written through the actor or token, a stray item on the next record's ID, a
-   token's altered copy. A first version compared against the last two readings of the history; the wound
-   review showed a harmless rename deleting the newest record, a forgery being restored as genuine, a
-   planted ID left unprotected and a token copy that core refuses to restore by update. Each is now a test.
-   The second review then showed the copies themselves deleting valid records (a token relinked, a forged
-   base item, a GM import). The rule is now: no copy, no deletion. Only a record this client saw a player
-   create is removed; a GM's unattributed write replaces the copies; a commit waits while records are being
-   put back. Accepted: a failed put-back is reported and not retried until the next touch.
+3. Only a created journal record was handled. Now the active GM also recreates a record at the moment a
+   player deletes it, clears a stray item on the next record's ID, discards a token's deleted copy of a
+   base record, and warns, naming the user, when a record is rewritten or written through the actor or
+   token. Descoped after three review rounds: putting a REWRITTEN record back. Two designs tried it from a
+   copy kept by the GM's client (the last two readings of the history, then a copy of every record). Each
+   round showed the copy going stale and the GM's client deleting or reverting valid history: a harmless
+   rename, a second GM, a lost reply after a repair, a GM import, a relinked token, a forged base item.
+   A rewritten record therefore stays as the player left it until the GM corrects the wounds or repairs.
 4. Repair chose the inherited history with the most revisions. It now follows the broken history's parent,
    and says so in the confirmation when it had to fall back to the stored numbers.
 5. A counterattack depended on its parent's chat card. It now depends on the parent's wound record, in
    Correction and in every retried write (`requires`, checked by the GM's commit, not stored).
 6. A player could delete or conceal a defence to roll again, or alter an attack card. The active GM keeps
-   its own record of each attack as posted and of the defence selected for it (`exchangeLedger` setting,
-   last 300 attacks, withdrawn ones counted apart). A card that no longer matches is withdrawn and the GM
-   is warned: the attack is void, or its defence is GM-only. A second version recorded every card and
-   worked out the first defence afterwards; the second review got round it with a second or junk card,
-   a card made by update and a flood of cards, so the selection is now recorded when it happens, and an
-   attack with no record at all is defended only by a GM. A first version
-   marked the cards themselves and read them after the change; the combat review showed four ways round it
-   (strip the card's flags, plant and delete a defence for someone else, repost a deleted attack under the
-   same ID, change a card while no GM was connected), each now a test.
+   its own record (`exchangeLedger` setting) of each attack as posted and of the defence selected for it
+   when that defence is posted. A card that no longer matches is withdrawn and the GM is warned: the
+   attack is void, or its defence is GM-only. No other card can take a recorded one's place. An attack with
+   no record cannot be defended or resolved, and a record pushed out by newer ones is kept as spent.
+   Earlier versions marked the cards themselves, then recorded every card and worked out the first defence
+   afterwards, then let a GM defend an unrecorded attack; three review rounds got round each (stripped
+   flags, a planted or second card, a reposted ID, a card made by update, a flood of cards, eviction).
 7. Item sheets lost typed text on a redraw. They share the character sheet's handling, and an open notes
    editor is neither redrawn nor sent by other fields.
 8. Two biographies saved at the same moment: the later writer is asked, as for an edit made earlier.
@@ -187,7 +183,8 @@ A whole-repository review plus findings pasted from other reviewers. Fixed, each
 Left as it is: `processRound` refuses an encounter whose round is behind the entered one, not clamping it.
 A silent clamp would apply a round the GM did not ask for.
 Not verified in a live world: all of the above ran against fixtures and the installed field classes only.
-Token-copy restore depends on core's `restoreDocuments`. A GM must be connected for 3 to act. For 6, cards
-changed with no GM connected are found when one returns, but a card both posted and changed in that time
-is recorded as found. A GM's reroll of a withdrawn defence is a new roll: the withdrawn result is not kept.
-Accepted: Correction of a counterattack has no check after the write for a parent undone in the same instant.
+Limits: everything in 3 and 6 needs the active GM's client to be running. A defence rolled and deleted
+while that client is still loading, with only a passive GM connected, is not noticed, and a card that GM changes in that time is reported as withdrawn when the other arrives.
+A GM's reroll of a
+withdrawn defence is a new roll. Correction of a counterattack has no check after the write for a parent
+undone in the same instant. Restoring a token's deleted copy depends on core's `restoreDocuments`.

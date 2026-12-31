@@ -462,21 +462,22 @@ test("a second card, a junk card, a card made by update or a flood of cards cann
 	assert.equal(t.warnings.length,0);
 });
 
-test("an attack the GM holds no record of is defended by a GM, however the record was lost",async () => {
+test("an attack the GM holds no record of is worth nothing to a player, however the record was lost",async () => {
 	// The record is pushed out before the bad roll is deleted, so the deletion itself goes unseen.
 	const t=table();
 	t.dice.push(40);
 	const card=await t.attack();
 	const bad=await t.defend(card,90,t.foe);
-	for (let i=0;i<320;i++) { t.dice.push(50); await t.attack(); }
+	const flood=[];
+	for (let i=0;i<320;i++) { t.dice.push(50); flood.push(await t.attack()); }
 	t.messages.delete(bad.id);
 	await t.change(bad,null,"foe");
-	game.user=t.foe;
-	assert.equal(t.button(card),undefined,"no second roll for the player");
-	// A GM can still roll it, and that roll resolves.
-	const fresh=await t.defend(card,95,t.gm);
-	game.user=t.gm;
-	assert.ok(t.button(fresh));
+	// The flood is deleted too, and a GM's client starts again: the old attack is not learnt as new.
+	for (const m of flood) { t.messages.delete(m.id); await t.change(m,null,"player"); }
+	t.warnings.length=0;
+	await t.asGM(auditExchanges);
+	for (const user of [t.foe,t.gm]) { game.user=user; assert.equal(t.button(card),undefined,"a fresh attack is needed"); }
+
 	// Posted while no GM was connected: nothing is offered until a GM's client has recorded it.
 	const late=table();
 	late.dice.push(40);
@@ -488,4 +489,35 @@ test("an attack the GM holds no record of is defended by a GM, however the recor
 	await late.asGM(auditExchanges);
 	game.user=late.foe;
 	assert.ok(late.button(unseen),"the returning GM records it, and the player can defend");
+
+	// A GM touching a withdrawn defence does not hand the roll back or accept the forged one.
+	const g=table();
+	g.dice.push(40);
+	const attacked=await g.attack();
+	const rolled=await g.defend(attacked,90,g.foe);
+	rolled.rolls=[{total:1}]; rolled.flags.maelstrom.exchange.outcome="criticalsuccess";
+	await g.change(rolled,{rolls:[]},"foe");
+	await g.change(rolled,{flags:{other:{x:1}}},"gm");
+	game.user=g.gm;
+	assert.equal(g.button(rolled),undefined,"the forged roll is not made the record");
+	g.messages.delete(rolled.id);
+	await g.change(rolled,null,"gm");
+	game.user=g.foe;
+	assert.equal(g.button(attacked),undefined,"deleting the altered card does not return the roll");
+
+	// A defence that becomes eligible by a change of audience alone is recorded then.
+	const w=table();
+	w.dice.push(40);
+	const hit=await w.attack();
+	const hidden={id:"hidden"+(++posted),author:w.foe,rolls:[{total:90}],whisper:["foe"],isContentVisible:true,
+		flags:{maelstrom:{exchange:{stage:"defence",parent:hit.id,weapon:"",actor:w.target.uuid,outcome:"fail",situation:0,threshold:50,edition:1}}}};
+	w.messages.set(hidden.id,hidden);
+	await w.asGM(()=>recordExchange(hidden,"foe"));
+	hidden.whisper=[];
+	await w.change(hidden,{whisper:[]},"foe");
+	w.messages.delete(hidden.id);
+	await w.change(hidden,null,"foe");
+	assert.match(w.warnings.pop(),/Bob deleted or changed a defence roll/);
+	game.user=w.foe;
+	assert.equal(w.button(hit),undefined);
 });

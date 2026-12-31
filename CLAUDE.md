@@ -78,14 +78,11 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   A fixed embedded equipment-item ID claims each next actor-scoped revision.
   Core serialized duplicate-ID rejection arbitrates competing/late writers.
   Players own their characters, so the server lets them create, change and delete
-  these records. Each GM client keeps its own copy of every record, which no
-  player's write updates; when a player touches a character's records the active GM
-  puts back what differs from the copies and warns (item hooks, plus `updateActor` and
-  `updateToken`, because items written through their parent fire no item hook).
-  A missing copy never means a forgery: a record is removed only if this client saw
-  a player create it. Anything else is reported and left alone. Keep it that way: a
-  GM client that deletes on doubt destroys valid history. With no GM client running
-  nothing is put back, and a consistent forgery made then is learnt as genuine.
+  these records. The active GM always warns, naming the user. It removes a record it
+  saw a player create and recreates a record at the moment a player deletes it, from
+  the deleted document. A rewritten record is only reported. Never restore from a
+  copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
+  back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
   Never persist an asynchronously computed wound snapshot back to Actor.system:
   journal history is authoritative, projected by CharacterData.prepareDerivedData.
   First edit snapshots the old numeric baseline; unlinked tokens and imported clones
@@ -108,8 +105,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   posted, in the hidden `exchangeLedger` world setting, which players cannot write. An
   attack that stops matching its record is void; a recorded defence that stops matching
   is withdrawn and rolled again only by a GM. No other card can take a recorded one's place.
-  An attack with no record is also defended only by a GM: a lost record must never give
-  a player a second roll. `module/ability-rolls.mjs` adapts Foundry visibility modes,
+  An attack with no record cannot be defended or resolved at all, and an evicted record is
+  kept as spent so it is never learnt again: a lost record must never be worth anything
+  to a player. `module/ability-rolls.mjs` adapts Foundry visibility modes,
   dice fulfilment, roll presentation and macros. `module/roll-target.mjs`
   supplies the named target terms for both sheet rolls and combat. Keep `module/rolls.mjs` free of
   Foundry imports. Its shared d100 bands drive previews and outcomes. Rolls ≥96

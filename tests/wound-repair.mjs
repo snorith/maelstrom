@@ -233,12 +233,11 @@ test("journal records are created only by the coordinator and removed when a pla
 	await service.recordCreated(actor.add(forged), {}, "player");
 	assert.equal(state(actor).wounds[0], 2);
 	assert.match(warnings.pop(), /has been removed/);
-	// Two forged revisions in one request: both hooks run before either removal, and one pass handles both.
+	// Two forged revisions in one request: both hooks run before either removal.
 	const planted = [actor.add(record(actor, 41)), actor.add(record(actor, 42))];
 	await Promise.all(planted.map((made) => service.recordCreated(made, {}, "player")));
 	assert.equal(state(actor).wounds[0], 2);
 	assert.equal(Array.from(actor.items).length, 1);
-	assert.equal(warnings.length, 1);
 	warnings.length = 0;
 	// The real revision with the same ID is then protected like any other.
 	await service.submitWoundOperation(actor, set(9, 2));
@@ -248,186 +247,85 @@ test("journal records are created only by the coordinator and removed when a pla
 	await service.recordDeleted(real, {}, "player");
 	assert.equal(state(actor).wounds[0], 9, "an ID a player once planted is not left unprotected");
 	assert.match(warnings.pop(), /put back as it was/);
+	// An ordinary item given the next revision's ID, then turned into a record by an update.
+	const next = record(actor, 50);
+	const plain = actor.add({ _id: next._id, type: "equipment", name: "Rope" });
+	await service.recordCreated(plain, {}, "player");
+	assert.equal(warnings.length, 0, "an ordinary item is the player's own business");
+	plain.flags = next.flags;
+	assert.equal(state(actor).wounds[0], 50);
+	await service.recordUpdated(plain, { flags: next.flags }, {}, "player");
+	assert.equal(state(actor).wounds[0], 9);
+	assert.match(warnings.pop(), /has been removed/);
+	// Its author deleting it afterwards must not bring it back.
+	await service.recordDeleted(plain, {}, "player");
+	assert.equal(state(actor).wounds[0], 9);
+	assert.equal(warnings.length, 0);
+	await service.recordCreated(actor.add(record(actor, 60)), {}, "gm");
+	assert.equal(warnings.length, 0, "a GM's own record is left alone");
 });
 
-test("records a player changes, deletes or forges, by any route, are put back from the GM's own copy", async () => {
+test("a deleted record is put back at once, and what cannot be undone safely is only reported", async () => {
 	const actor = makeActor("Actor.tamper");
 	await service.submitWoundOperation(actor, set(2, 0));
 	await service.submitWoundOperation(actor, set(9, 2));
 	const newest = () => Array.from(actor.items).at(-1);
 	const original = structuredClone(newest().flags.maelstrom.woundJournal);
-	const forge = (item, value) => { const entry = item.flags.maelstrom.woundJournal; entry.request.operation.value = value; entry.state.wounds[0] = value; };
-	const intact = (text) => {
-		assert.equal(state(actor).wounds[0], 9, text);
-		assert.deepEqual(newest().flags.maelstrom.woundJournal, original, text);
-		assert.equal(Array.from(actor.items).length, 2, text);
-	};
 	warnings.length = 0;
-
-	// A change that leaves the record's content alone must not cost the newest record.
-	newest().name = "x";
-	await service.recordUpdated(newest(), { name: "x" }, {}, "player");
-	intact("a renamed record");
-	assert.equal(warnings.length, 0);
 
 	// The newest record deleted: the GM's last change must not vanish.
 	const gone = newest();
 	actor.own.delete(gone.id);
 	assert.equal(state(actor).wounds[0], 2);
 	await service.recordDeleted(gone, {}, "player");
-	intact("a deleted record");
-	assert.match(warnings.pop(), /put back as it was/);
-
-	// A record rewritten consistently, so that the history still reads as valid.
-	forge(newest(), 0);
-	assert.equal(state(actor).wounds[0], 0);
-	await service.recordUpdated(newest(), {}, {}, "player");
-	intact("a rewritten record");
-	assert.match(warnings.pop(), /put back as it was/);
-
-	// Rewritten twice before the first undo runs: the second forgery is not taken for the original.
-	forge(newest(), 0);
-	const one = service.recordUpdated(newest(), {}, {}, "player");
-	forge(newest(), 1);
-	await Promise.all([one, service.recordUpdated(newest(), {}, {}, "player")]);
-	intact("two rewrites");
-
-	// Rewritten and then deleted before the undo runs: the forged version is not what comes back.
-	forge(newest(), 0);
-	const changed = service.recordUpdated(newest(), {}, {}, "player");
-	const forgedItem = newest();
-	actor.own.delete(forgedItem.id);
-	await Promise.all([changed, service.recordDeleted(forgedItem, {}, "player")]);
-	intact("a rewrite then a deletion");
-
-	// Deleted and a forgery planted under the same ID at once.
-	const victim = newest();
-	actor.own.delete(victim.id);
-	const deleted = service.recordDeleted(victim, {}, "player");
-	const fake = actor.add(victim.toObject());
-	forge(fake, 0);
-	await Promise.all([deleted, service.recordCreated(fake, {}, "player")]);
-	intact("a forgery under a deleted record's ID");
-
-	// Written through an update of the actor, which fires no item hook.
-	forge(newest(), 0);
-	await service.actorItemsUpdated(actor, { items: [{ _id: newest().id }] }, {}, "player");
-	intact("an update of the actor");
-	warnings.length = 0;
-
-	// An ordinary item given the next revision's ID, then turned into a record by an update.
-	const forged = record(actor, 50);
-	const plain = actor.add({ _id: forged._id, type: "equipment", name: "Rope" });
-	await service.recordCreated(plain, {}, "player");
-	assert.equal(warnings.length, 0, "an ordinary item is the player's own business");
-	plain.flags = forged.flags;
-	assert.equal(state(actor).wounds[0], 50);
-	await service.recordUpdated(plain, { flags: forged.flags }, {}, "player");
-	intact("an item turned into a record");
-	assert.match(warnings.pop(), /has been removed/);
-	// Its author deleting it afterwards must not bring it back.
-	await service.recordDeleted(plain, {}, "player");
-	intact("a forged record deleted by its author");
-	assert.equal(warnings.length, 0);
-
-	// Anything a GM does is left alone, and an actor's other updates are not inspected.
-	await service.actorItemsUpdated(actor, { name: "x" }, {}, "player");
-	await service.recordUpdated(newest(), {}, {}, "gm");
-	assert.equal(warnings.length, 0);
-	// A change submitted just before a deletion must not take the deleted record's place.
-	const raced = makeActor("Actor.raced");
-	await service.submitWoundOperation(raced, set(2, 0));
-	await service.submitWoundOperation(raced, set(9, 2));
-	const taken = Array.from(raced.items).at(-1), kept = structuredClone(taken.flags.maelstrom.woundJournal);
-	raced.own.delete(taken.id);
-	const undone = service.recordDeleted(taken, {}, "player");
-	await Promise.all([undone, service.submitWoundOperation(raced, set(1, 2)).catch(() => {})]);
-	assert.deepEqual(Array.from(raced.items)[1].flags.maelstrom.woundJournal, kept);
-	assert.equal(state(raced).wounds[0], 9, "the late change meets the restored record and is refused as out of date");
-	warnings.length = 0;
-	// Records that were there when the GM's client loaded are protected the same way.
-	const old = makeActor("Actor.loaded");
-	old.add(record(old, 3)); old.add(record(old, 4));
-	service.learnRecords(old);
-	const last = Array.from(old.items).at(-1);
-	old.own.delete(last.id);
-	await service.recordDeleted(last, {}, "player");
-	assert.equal(state(old).wounds[0], 4);
-});
-
-test("the GM's client never deletes a record it has no copy of, and its copies follow a GM's own writes", async () => {
-	// Records that reached the world by a route this client did not see.
-	const actor = makeActor("Actor.unseen");
-	actor.add(record(actor, 3)); actor.add(record(actor, 9));
-	const [, newest] = Array.from(actor.items);
-	warnings.length = 0;
-	newest.name = "x";
-	await service.recordUpdated(newest, { name: "x" }, {}, "player");
-	await service.actorItemsUpdated(actor, { "==items": [] }, {}, "player");
-	assert.equal(Array.from(actor.items).length, 2);
+	assert.deepEqual(newest().flags.maelstrom.woundJournal, original);
 	assert.equal(state(actor).wounds[0], 9);
-	assert.match(warnings.pop(), /no earlier copy to compare/);
+	assert.match(warnings.pop(), /put back as it was/);
 
-	// A player plants an item on the base actor under the ID of a token's own newest record.
-	const base = makeActor("Actor.planted");
-	base.add(record(base, 2));
-	service.learnRecords(base);
-	const token = makeActor("Scene.s.Token.p.Actor.planted", { base });
-	token.add(record(token, 5)); token.add(record(token, 9));
-	service.learnRecords(token);
-	const own = Array.from(token.items).at(-1);
-	const fake = base.add({ ...own.toObject() });
-	const removed = service.recordCreated(fake, {}, "player");
-	own.name = "x";
-	await Promise.all([removed, service.recordUpdated(own, { name: "x" }, {}, "player")]);
-	assert.equal(state(token).wounds[0], 9, "the token's own record is not taken for a copy of the forged one");
-	assert.equal(base.own.has(fake.id), false, "the forged item was seen being created, so it is removed");
-
-	// A GM imports new data over the actor: the old copies must not come back.
-	const imported = makeActor("Actor.imported");
-	await service.submitWoundOperation(imported, set(9, 0));
-	const old = Array.from(imported.items)[0];
-	imported.own.clear();
-	imported.add(record(imported, 2));
-	service.actorItemsUpdated(imported, { items: [] }, {}, "gm");
-	const kept = Array.from(imported.items)[0];
-	kept.name = "x";
-	await service.recordUpdated(kept, { name: "x" }, {}, "player");
-	assert.equal(state(imported).wounds[0], 2);
-	assert.equal(imported.own.has(old.id) && imported.own.size, 1);
-	// A deleted actor's copies are dropped, so one imported again under the same ID starts clean.
-	service.forgetRecords(imported.uuid);
-	imported.own.clear();
-	const again = imported.add(record(imported, 4));
-	service.learnRecords(imported);
-	await service.recordUpdated(again, { name: "y" }, {}, "player");
-	assert.equal(state(imported).wounds[0], 4);
-	// A token that is linked or pointed at another actor is no longer described by its copies.
-	const linkToken = { uuid: "Scene.s.Token.p", actorLink: true, actor: token, _source: {} };
-	service.tokenUpdated(linkToken, { actorLink: true }, {}, "player");
-	own.name = "z";
-	await service.recordUpdated(own, { name: "z" }, {}, "player");
-	assert.equal(state(token).wounds[0], 9);
-});
-
-test("a record touched while a change is being read is put back before the change is written", async () => {
-	const actor = makeActor("Actor.inflight");
-	await service.submitWoundOperation(actor, set(2, 0));
-	await service.submitWoundOperation(actor, set(9, 2));
-	const taken = Array.from(actor.items).at(-1), kept = structuredClone(taken.flags.maelstrom.woundJournal);
-	// The deletion arrives while the commit's read of the items is on its way back.
+	// A change submitted just as a record is deleted must not take the deleted record's place.
+	const taken = newest();
 	const { get } = CONFIG.Item.documentClass.database;
 	let undone;
 	CONFIG.Item.documentClass.database.get = async (...args) => {
 		CONFIG.Item.documentClass.database.get = get;
+		// The deletion arrives while the commit's read of the items is on its way back.
 		actor.own.delete(taken.id);
 		undone = service.recordDeleted(taken, {}, "player");
 		return get(...args);
 	};
 	await service.submitWoundOperation(actor, set(1, 2)).catch(() => {});
 	await undone;
-	assert.deepEqual(Array.from(actor.items)[1].flags.maelstrom.woundJournal, kept);
-	assert.equal(state(actor).wounds[0], 9);
+	assert.deepEqual(Array.from(actor.items)[1].flags.maelstrom.woundJournal, original);
+	assert.equal(state(actor).wounds[0], 9, "the late change meets the restored record and is refused as out of date");
+	warnings.length = 0;
+
+	// A rewritten record cannot be put back: nothing is deleted or guessed, and the GM is told.
+	const count = Array.from(actor.items).length;
+	const rewritten = Array.from(actor.items)[1];
+	rewritten.flags.maelstrom.woundJournal.state.wounds[0] = 0;
+	await service.recordUpdated(rewritten, { flags: { maelstrom: { woundJournal: {} } } }, {}, "player");
+	await service.actorItemsUpdated(actor, { "==items": [] }, {}, "player");
+	assert.equal(Array.from(actor.items).length, count);
+	assert.equal(warnings.length, 2);
+	assert.match(warnings.pop(), /cannot be put back automatically/);
+	warnings.length = 0;
+
+	// A GM's import replaces the items: an ID a player once used there is a real record now.
+	const imported = makeActor("Actor.imported");
+	const squat = record(imported, 4);
+	await service.recordCreated(imported.add({ _id: squat._id, type: "equipment", name: "Rope" }), {}, "player");
+	imported.own.clear();
+	const real = imported.add(squat);
+	service.actorItemsUpdated(imported, { items: [] }, {}, "gm");
+	real.name = "x";
+	await service.recordUpdated(real, { name: "x" }, {}, "player");
+	assert.equal(state(imported).wounds[0], 4, "a valid record is never removed");
+	// Anything a GM does is left alone, and an actor's other updates are not reported.
+	warnings.length = 0;
+	await service.actorItemsUpdated(actor, { name: "x" }, {}, "player");
+	await service.recordUpdated(rewritten, {}, {}, "gm");
+	await service.recordDeleted(rewritten, {}, "gm");
+	assert.equal(warnings.length, 0);
 });
 
 test("an item that is not a record cannot occupy the next revision and refuse every change", async () => {
@@ -451,7 +349,6 @@ test("an item that is not a record cannot occupy the next revision and refuse ev
 test("a token's deleted or changed copy of a base record is restored, by the hook or by repair", async () => {
 	const base = makeActor("Actor.tb");
 	for (const value of [2, 3, 4]) base.add(record(base, value));
-	service.learnRecords(base);
 	const token = makeActor("Scene.s.Token.tomb.Actor.tb", { base });
 	const [, middle] = Array.from(base.items);
 	assert.equal(state(token).wounds[0], 4);
@@ -468,16 +365,14 @@ test("a token's deleted or changed copy of a base record is restored, by the hoo
 	await service.recordDeleted(Object.assign(new MaelstromItem(middle.toObject()), { parent: token }), {}, "player");
 	assert.equal(state(token).wounds[0], 4);
 	assert.match(warnings.pop(), /put back as it was/);
-	// A changed copy cannot be restored by core's update: it is deleted first, by the hook and by repair.
-	for (const undo of [(copy) => service.recordUpdated(copy, {}, {}, "player"), () => service.repairWoundJournal(token)]) {
-		const copy = token.add(middle.toObject());
-		copy.flags.maelstrom.woundJournal.state.wounds[0] = 50;
-		assert.equal(service.woundStatus(token), "invalidJournal");
-		await undo(copy);
-		assert.equal(service.woundStatus(token), "ready");
-		assert.equal(state(token).wounds[0], 4);
-		assert.equal(token.own.size, 0);
-	}
+	// A changed copy cannot be restored by core's update: repair deletes it first.
+	const copy = token.add(middle.toObject());
+	copy.flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	assert.equal(service.woundStatus(token), "invalidJournal");
+	await service.repairWoundJournal(token);
+	assert.equal(service.woundStatus(token), "ready");
+	assert.equal(state(token).wounds[0], 4);
+	assert.equal(token.own.size, 0);
 });
 
 test("compendium actors are refused before a request is saved, and saved ones are dropped", async () => {

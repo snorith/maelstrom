@@ -156,18 +156,16 @@ Derived preparation caches validated projections by full journal contents, numer
 baseline and token overrides. Unrelated items are not cloned; unchanged preparations
 avoid replay. Authoritative commit reads always revalidate the complete history.
 A player owns their character, so the server accepts their creating, changing or
-deleting a journal record from the console. Every GM client keeps a copy of each record,
-taken when the world loads and whenever a GM writes one. When a player touches a
-character's records, by an item call or through an update of the actor or token, the
-active GM compares them with its copies and warns: a record it saw a player create
-is removed, a changed or deleted record is recreated from the copy, a stray item
-holding the next record's ID is cleared, and a token's altered or removed copy of a
-base record is discarded so it inherits the actor's record again. A record the
-client holds no copy of is never removed or rewritten: the GM is warned and checks
-History. A GM's own import or token reset replaces the copies. This needs a
-connected GM. Tampering done while no GM client is running is not undone: an
-inconsistent history is repaired from the sheet, and a consistent forgery is
-indistinguishable from a real record. Other raw
+deleting a journal record from the console. The active GM's client always warns,
+naming the user, and undoes what it safely can: a record it saw the player create
+is removed, a deleted record is recreated at once from the deleted document, and a
+stray item holding the next record's ID is cleared. A record a player rewrites, or
+writes through an update of the actor or token, is not put back: the GM is told to
+check History and correct the wounds, or to repair the history if it has become
+unreadable. The client never restores from a copy it kept earlier, because such a
+copy goes stale and putting it back would destroy valid history. All of this needs
+a connected GM. Tampering done while none is connected is not noticed unless it
+leaves the history unreadable. Other raw
 document APIs, external modules and GM-level tampering remain outside
 the protocol guarantee. No custom Foundry server code is required.
 
