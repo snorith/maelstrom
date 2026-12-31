@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides, planRepair } from "../module/wound-journal.mjs";
+import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides, planRepair, journalEntry } from "../module/wound-journal.mjs";
 
 const baseline = { wounds: Array(11).fill(0), bloodloss: 2 };
 const request = (id, operation = { type: "applyBleeding" }) => ({ id: id.padStart(16, "0"), senderId: "player", operation });
@@ -156,6 +156,29 @@ test("repair recovers the last state that still replays", () => {
 	records[3].flags.maelstrom.woundJournal.state.wounds[0] = 99;
 	assert.equal(planRepair(records, [], "Actor.a", baseline).state.wounds[0], 3);
 	assert.deepEqual(planRepair(records.slice(1), [], "Actor.a", baseline).state, baseline);
+});
+
+test("repair follows the broken history's own ancestor, not the stream with the most revisions", () => {
+	// A was edited often, B is a copy of A edited twice, and C is a copy of B.
+	const a = chain("Actor.a", [1, 2, 3, 4, 5, 6]);
+	const b = chain("Actor.b", [8, 9], a);
+	const c = chain("Actor.c", [7], [...a, ...b]);
+	assert.equal(journalEntry(c[0]).parentScope, "Actor.b");
+	c[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const plan = planRepair([...a, ...b, ...c], [], "Actor.c", baseline);
+	assert.equal(plan.state.wounds[0], 9, "the copy's parent, although the grandparent has more revisions");
+	assert.ok(!plan.uncertain);
+	// Without a legible parent the normal rule applies: the one stream nothing was copied from.
+	delete c[0].flags.maelstrom.woundJournal.parentScope;
+	assert.equal(planRepair([...a, ...b, ...c], [], "Actor.c", baseline).state.wounds[0], 9);
+	// Two unrelated histories and no legible parent: nothing says which applies.
+	const other = chain("Actor.z", [3]);
+	const unknown = planRepair([...a, ...other, ...c], [], "Actor.c", baseline);
+	assert.deepEqual([unknown.state, unknown.uncertain], [{ ...baseline }, true]);
+	// A parent that is itself partly unreadable gives its last readable state.
+	c[0].flags.maelstrom.woundJournal.parentScope = "Actor.b";
+	b[1].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	assert.equal(planRepair([...a, ...b, ...c], [], "Actor.c", baseline).state.wounds[0], 8);
 });
 
 test("token repair never takes a former actor's wounds, and a repaired token stops inheriting", () => {

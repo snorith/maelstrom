@@ -20,7 +20,8 @@ This is the contract for the rewrite. Phase 7 walks every checkbox.
   - OLD: also declared `test: object` in TS type — never used, **drop**
 - [ ] `characteristics.characteristic{1,2,3}` — strings
 - [ ] `wounds.wounds` — array of 11 number slots; slots 0–9 are ordinary wounds,
-      **slot 10 (last) is bloodloss damage**. OLD: persisted as object `{0: n, …}`;
+      **slot 10 (last) is bloodloss damage**. OLD: persisted as object `{"[0]": n, …}`
+      (v0.3.3 named the inputs `wounds.wounds.[N]`; plain `{0: n, …}` is accepted too);
       nulls/blanks possible in any slot
 - [ ] `wounds.bloodloss` — number: count of currently-bleeding wounds
 - [ ] `wounds.injuries`, `wounds.bleeding`, `wounds.longterm` — text (injuries +

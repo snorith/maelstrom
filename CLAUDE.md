@@ -17,7 +17,7 @@ and `z/SPEC.md`; `z/SPEC.md` is the contract for what the system must do).
 ## Commands
 
 ```shell
-node --check module/**/*.mjs      # syntax
+for f in module/*.mjs module/*/*.mjs; do node --check "$f" || break; done   # syntax (node --check reads only its first file)
 node scripts/check-load.mjs       # imports the entry module; catches circular-import crashes
 mise install                      # node 24 — needed only for release tooling/scripts
 ```
@@ -45,9 +45,12 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   damage). `hp` is persisted schema so token bars can bind to it, but always recomputed.
 - **Legacy migration**: two layers. Per-document shape fixes in each model's static
   `migrateData` (runs automatically on load AND on update deltas — this is why wound
-  inputs submitting `{0:…,10:…}` objects get coerced to arrays). One-time world-level
+  inputs submitting `{0:…,10:…}` objects get coerced to arrays). Worlds from v0.3.3
+  stored the slots under bracketed keys (`{"[0]":…}`), which are read the same way. One-time world-level
   fixes in `module/migrations.mjs` gated by the hidden `systemMigrationVersion` world
-  setting (e.g. legacy weapon `system.order` → core `sort`, read from `_source`).
+  setting (e.g. legacy weapon `system.order` → core `sort`, read from `_source`). The version is
+  stamped only after each write is read back: core also returns normally when a
+  hook refuses an update.
   WeaponData deliberately retains nullable `order`: v14 prunes undeclared source
   keys before ready. Successful sort writes atomically clear it to null so retries
   cannot undo subsequent manual sorting. Already-stamped worlds require explicit
@@ -74,6 +77,13 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   alone, which would miss same-ID corruption or changed inherited history.
   A fixed embedded equipment-item ID claims each next actor-scoped revision.
   Core serialized duplicate-ID rejection arbitrates competing/late writers.
+  Players own their characters, so the server lets them create, change and delete
+  these records. Each GM client keeps its own copy of every record, which no
+  player's write updates; when a player touches a character's records the active GM
+  makes them match the copies again and warns (item hooks, plus `updateActor` and
+  `updateToken`, because items written through their parent fire no item hook).
+  With no GM client running nothing is put back, and a consistent forgery made then
+  is learnt as genuine.
   Never persist an asynchronously computed wound snapshot back to Actor.system:
   journal history is authoritative, projected by CharacterData.prepareDerivedData.
   First edit snapshots the old numeric baseline; unlinked tokens and imported clones
@@ -89,7 +99,12 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   exception, raw-source/export compatibility, and privileged API bypass boundary.
 - **Documents**: `module/documents/actor.mjs` owns standalone rolls and the targeted
   attack entry point. `module/documents/combat.mjs` coordinates the exchange between
-  actors and chat cards. `module/ability-rolls.mjs` adapts Foundry visibility modes,
+  actors and chat cards. A card's author can delete or alter it: never treat a card as
+  proof. A counterattack depends on the parent attack's wound record, which the GM's
+  commit checks again (`requires`, kept out of the stored operation). The active GM
+  records each exchange card as posted in the hidden `exchangeLedger` world setting,
+  which players cannot write. A card that stops matching its record is withdrawn: an
+  attack is then void, and a withdrawn selected defence is rolled again only by a GM. `module/ability-rolls.mjs` adapts Foundry visibility modes,
   dice fulfilment, roll presentation and macros. `module/roll-target.mjs`
   supplies the named target terms for both sheet rolls and combat. Keep `module/rolls.mjs` free of
   Foundry imports. Its shared d100 bands drive previews and outcomes. Rolls ≥96
@@ -115,7 +130,7 @@ settings. `migrateWorld()` runs on `ready` (GM only).
 - **Drag-sort**: weapon rows rely on ActorSheetV2's built-in drag/drop — `class="draggable"`
   + `data-item-id` is the entire wiring. Don't add manual DragDrop.
   Core redraws discard typed text: `_preSyncPartState`/`_syncPartState` carry unsaved fields
-  over, and wound numbers have separate drafts. A native `change` can fire while core
+  over (`module/apps/unsaved-text.mjs`, shared with the item sheets), and wound numbers have separate drafts. A native `change` can fire while core
   replaces a focused input, so check the render state before acting on one. The biography is
   saved only by its own editor (`#saveBiography`), never with the rest of the form. Limited viewers get only the header part.
 - **Dialogs**: `DialogV2` only (`module/apps/modifiers-dialog.mjs` uses
@@ -154,5 +169,7 @@ GitHub Release. The installable manifest URL is
 
 **Do not delete `src/system.json`.** It is a tombstone: every pre-1.0 install polls that
 raw-GitHub path for updates. It carries BOTH legacy (`minimumCoreVersion`) and modern
-(`compatibility`) keys so old Foundry clients refuse the incompatible update while v13+
-clients migrate to the Releases update channel. It is not part of the installed system.
+(`compatibility`) keys so old Foundry clients refuse the incompatible update. It does not
+move anyone to the Releases channel: a v0.3.x install has no `id` in its manifest, so
+Foundry v13+ does not load it at all, and those users reinstall from the manifest URL
+above (README.md says so). It is not part of the installed system.

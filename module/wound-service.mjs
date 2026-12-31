@@ -1,7 +1,7 @@
 import { SYSTEM_ID } from "./constants.mjs";
 import { validateWoundOperation, sameValue, WoundOperationError } from "./wound-operations.mjs";
 import { woundRequestId } from "./wound-ids.mjs";
-import { commitWoundRequest, planRepair, legacyTokenWoundOverrides, repairEpoch, journalEntry } from "./wound-journal.mjs";
+import { commitWoundRequest, readWoundJournal, planRepair, legacyTokenWoundOverrides, repairEpoch, journalEntry, counterStands } from "./wound-journal.mjs";
 import { createWoundRevision, readWoundBaseline } from "./wound-database.mjs";
 import { escapeHTML } from "./display.mjs";
 
@@ -15,7 +15,7 @@ const actorQueues = new Map();
 let connection = new AbortController();
 const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending"]);
 // Never applied and never retried: the request is finished with an explanation.
-const rejectedCodes = new Set(["invalidOperation", "invalidRequest", "historyReset"]);
+const rejectedCodes = new Set(["invalidOperation", "invalidRequest", "historyReset", "dependencyUndone"]);
 const isCompendium = (uuid) => !!uuid?.startsWith("Compendium.");
 /** Changes when a GM repairs the history, which removes the receipts of earlier requests. */
 // A token's receipts are in its own delta, so a repair of its base actor does not affect them.
@@ -69,9 +69,27 @@ async function readJournal(actor) {
 	return { items, ...await readWoundBaseline(actor) };
 }
 
+/**
+ * A counterattack stands only while the attack that granted it does. The two
+ * characters have separate histories, so the request names the other one's
+ * record: `{ actor, event, counter }`. It travels beside the operation, which
+ * is stored and replayed and so keeps its shape.
+ */
+export async function dependencyStands(requires) {
+	if (requires === undefined || requires === null) return true;
+	if (![requires.actor, requires.event, requires.counter].every((value) => typeof value === "string" && value.length <= 256)) return false;
+	const actor = await resolveActor(requires.actor);
+	if (!actor) return false;
+	try {
+		const head = readWoundJournal(Array.from(actor.items, (item) => item._source ?? item), actor.uuid,
+			actor.system._source.wounds, legacyTokenWoundOverrides(actor));
+		return counterStands(head, requires);
+	} catch { return false; }
+}
+
 // The database acknowledgement can disappear on a brief disconnect. Bound
 // the GM queue itself, independently of the caller's 15-second RPC timeout.
-async function commitAttempt(actor, request, epoch, signal) {
+async function commitAttempt(actor, request, epoch, signal, requires) {
 	let cancelled = false;
 	function checkConnection() {
 		if (cancelled || signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("retryableWrite");
@@ -86,7 +104,12 @@ async function commitAttempt(actor, request, epoch, signal) {
 	signal.addEventListener("abort", cancel, { once: true });
 	try {
 		const work = commitWoundRequest({
-			read: () => { checkConnection(); return readJournal(actor); },
+			read: () => {
+				checkConnection();
+				// A record a player just touched is put back before anything is built on what is there now.
+				if (suspect.has(actor.uuid)) throw codeError("retryableWrite");
+				return readJournal(actor);
+			},
 			create: record => {
 				checkConnection();
 				return createWoundRevision(actor, record);
@@ -95,7 +118,13 @@ async function commitAttempt(actor, request, epoch, signal) {
 				checkConnection();
 				return canEdit(actor, request.senderId, request.operation);
 			},
-			isCurrent: () => epochOf(actor) === epoch
+			isCurrent: () => epochOf(actor) === epoch,
+			stands: () => dependencyStands(requires),
+			clear: async (id) => {
+				checkConnection();
+				console.warn(`Maelstrom | Removing item ${id} of "${actor.name}": it occupies the ID of the next wound record.`);
+				await actor.deleteEmbeddedDocuments("Item", [id]);
+			}
 		}, actor.uuid, request);
 		// An already dispatched create can still land. Retrying the original
 		// request reads its receipt or competes for the same revision ID.
@@ -171,6 +200,11 @@ export function repairWoundJournal(actor) {
 		if (!isActiveGM() || !game.socket.connected) throw codeError("unavailable");
 		if (woundStatus(actor) !== "invalidJournal") return false;
 		if (actor.parent?.baseActor?.system.woundJournalError) throw codeError("repairBase");
+		// A base actor's record that the token deleted or changed leaves a gap no deletion can close.
+		if (await discardCopies(actor)) {
+			changed(actor);
+			if (!actor.system.woundJournalError) return true;
+		}
 		const { records, state } = woundRepairPlan(actor);
 		if (state) {
 			// Without diff:false core omits numbers that match the base actor's, and
@@ -191,24 +225,126 @@ export function repairWoundJournal(actor) {
 	}));
 }
 
-/** A record created by a player did not come from the coordinator. Core supplies the user ID. */
-export async function rejectForeignRevision(item, _options, userId) {
-	const actor = item.parent;
-	const record = journalEntry(item);
-	if (!record || !actor || !isActiveGM() || game.users.get(userId)?.isGM) return;
-	try {
-		const removed = await enqueue(actor, () => untilDisconnect(async () => {
-			// Removing a revision that others follow would break the stream.
-			if (Array.from(actor.items).some((other) => {
-				const entry = journalEntry(other);
-				return entry?.scope === record.scope && entry.revision > record.revision;
-			})) return false;
-			await actor.deleteEmbeddedDocuments("Item", [item.id], { maelstromRepair: true });
-			return true;
-		}));
-		ui.notifications.warn(game.i18n.format(`MAELSTROM.wounds.journal.${removed ? "foreignRemoved" : "foreignKept"}`,
-			{ name: escapeHTML(actor.name) }), { permanent: true });
-	} catch (error) { console.error("Maelstrom | Could not remove a foreign wound record", error); }
+/* -------------------------------------------- */
+/* Records touched outside the wound controls     */
+/* -------------------------------------------- */
+
+/*
+ * The server lets an owner write a character's items, so a modified client can
+ * create, change or delete a record whatever the item checks say. Records never
+ * change once written, so each GM client keeps a copy of every record as it first
+ * saw it or as a GM wrote it. Nothing a player does updates that copy. When a
+ * player touches a character's records, the active GM compares them with the
+ * copies and puts back what differs. A record forged while no GM client was
+ * running is learnt like any other and is not detected.
+ */
+const trusted = new Map();
+const copiesOf = (actor) => trusted.get(actor.uuid) ?? trusted.set(actor.uuid, new Map()).get(actor.uuid);
+const entryText = (item) => JSON.stringify([item.type, journalEntry(item._source ?? item) ?? null]);
+const repairing = { maelstromRepair: true, renderSheet: false };
+const baseRecord = (actor, id) => { const item = actor.parent?.baseActor?.items.get(id); return !!item && !!journalEntry(item); };
+
+// Only an unlinked token whose own data holds wound records needs its actor built for them.
+const ownsRecords = (token) => !token.actorLink && !!token._source.delta?.items?.some(journalEntry);
+/** Learn the records of a new token, or of every token of a new scene. */
+export function learnTokens(tokens) {
+	for (const token of tokens) if (ownsRecords(token)) learnRecords(token.actor);
+}
+
+/** Keep a copy of the records an actor holds itself. Called when the world loads and for each new actor or token. */
+export function learnRecords(actor) {
+	if (!actor?.items || !game.user?.isGM) return;
+	const copies = copiesOf(actor);
+	for (const item of actor.items) {
+		if (journalEntry(item) && !baseRecord(actor, item.id) && !copies.has(item.id)) copies.set(item.id, item.toObject());
+	}
+}
+
+/**
+ * A token's own copy or deletion of its base actor's record is never legitimate.
+ * Discarding it shows the base actor's record again. Core refuses to restore a
+ * changed copy through an update, so the copy is deleted first.
+ */
+async function discardCopies(actor) {
+	const delta = actor.parent?.delta?.collections.items;
+	if (!delta) return 0;
+	const ids = Array.from(actor.parent.baseActor?.items ?? []).filter((item) => journalEntry(item) && delta.manages(item.id)).map((item) => item.id);
+	const copies = ids.filter((id) => !delta.isTombstone(id));
+	if (copies.length) await actor.deleteEmbeddedDocuments("Item", copies, repairing);
+	if (ids.length) await delta.restoreDocuments(ids);
+	return ids.length;
+}
+
+/** Make the actor's records match the trusted copies. Returns what was done, for the warning. */
+async function reconcile(actor) {
+	let restored = await discardCopies(actor);
+	const copies = copiesOf(actor);
+	const forged = [], rewrite = [];
+	for (const item of actor.items) {
+		if (baseRecord(actor, item.id)) continue;
+		const copy = copies.get(item.id);
+		if (!copy ? journalEntry(item) : entryText(item) !== entryText(copy)) (copy ? rewrite : forged).push(copy ?? item.id);
+	}
+	const missing = Array.from(copies.values()).filter((copy) => !actor.items.has(copy._id));
+	if (forged.length) await actor.deleteEmbeddedDocuments("Item", forged, repairing);
+	// Replacing a flag exactly differs between core versions; a new item does not.
+	if (rewrite.length) await actor.deleteEmbeddedDocuments("Item", rewrite.map((copy) => copy._id), repairing);
+	// The GM's own deletion dropped these copies. They are kept until the record is back.
+	for (const copy of rewrite) copies.set(copy._id, copy);
+	for (const copy of [...rewrite, ...missing]) {
+		const made = await actor.createEmbeddedDocuments("Item", [structuredClone(copy)], { ...repairing, keepId: true });
+		copies.set(copy._id, copy);
+		if (!made?.length) throw new Error("The record could not be put back.");
+		restored++;
+	}
+	return restored ? "tamperRestored" : forged.length ? "tamperRemoved" : null;
+}
+
+// The hooks of one request all run before queued work, so a batch is handled once.
+const suspect = new Set();
+function inspect(actor, userId) {
+	if (actor?.documentName !== "Actor" || !isActiveGM() || suspect.has(actor.uuid)) return;
+	const names = () => ({ name: escapeHTML(actor.name), user: escapeHTML(game.users.get(userId)?.name ?? "") });
+	const work = enqueue(actor, () => {
+		suspect.delete(actor.uuid);
+		return untilDisconnect(() => reconcile(actor));
+	}).then((result) => {
+		if (result) ui.notifications.warn(game.i18n.format(`MAELSTROM.wounds.journal.${result}`, names()), { permanent: true });
+	}, (error) => {
+		console.error("Maelstrom | Could not undo a wound record changed outside the wound controls", error);
+		ui.notifications.warn(game.i18n.format("MAELSTROM.wounds.journal.tamperKept", names()), { permanent: true });
+	});
+	suspect.add(actor.uuid);
+	return work;
+}
+
+const byGM = (userId) => !!game.users.get(userId)?.isGM;
+const concerns = (item) => item.parent?.documentName === "Actor"
+	&& (!!journalEntry(item) || copiesOf(item.parent).has(item.id) || baseRecord(item.parent, item.id));
+
+/** A GM's record becomes the trusted copy. A player's is checked: only the coordinator creates records. */
+export function recordCreated(item, _options, userId) {
+	if (!concerns(item)) return;
+	if (!byGM(userId)) return inspect(item.parent, userId);
+	if (game.user.isGM && journalEntry(item) && !baseRecord(item.parent, item.id)) copiesOf(item.parent).set(item.id, item.toObject());
+}
+
+/** Records are immutable, so any change to one by a player is undone, and so is an item turned into one. */
+export function recordUpdated(item, _changes, _options, userId) {
+	if (concerns(item) && !byGM(userId)) return inspect(item.parent, userId);
+}
+
+/** A GM deletes records only in a repair. A player's deletion is undone. */
+export function recordDeleted(item, _options, userId) {
+	if (item.parent?.documentName !== "Actor") return;
+	const copies = copiesOf(item.parent);
+	if (byGM(userId)) return void copies.delete(item.id);
+	if (copies.has(item.id) || baseRecord(item.parent, item.id)) return inspect(item.parent, userId);
+}
+
+/** Items written through an update of their actor fire no item hook. */
+export function actorItemsUpdated(actor, changes, _options, userId) {
+	if (changes?.items !== undefined && !byGM(userId)) return inspect(actor, userId);
 }
 
 async function receive(message, senderId) {
@@ -230,7 +366,7 @@ async function receive(message, senderId) {
 		if (!canEdit(actor, senderId, message.request?.operation)) throw codeError("permissionDenied");
 		const request = { id: message.request?.id, operation: message.request?.operation, senderId };
 		const epoch = message.request?.epoch ?? null;
-		const result = await enqueue(actor, () => commitAttempt(actor, request, epoch, signal));
+		const result = await enqueue(actor, () => commitAttempt(actor, request, epoch, signal, message.request?.requires));
 		reply(senderId, message.callId, { result });
 	} catch (error) {
 		reply(senderId, message.callId, { error: error.code ?? "retryableWrite" });
@@ -318,12 +454,14 @@ async function send(actor, request) {
 	} finally { inFlight.delete(actor.uuid); changed(actor); }
 }
 
-export async function submitWoundOperation(actor, operation) {
+/** `requires` names another character's record that this change depends on: see dependencyStands. */
+export async function submitWoundOperation(actor, operation, { requires } = {}) {
 	validateWoundOperation(operation);
 	if (isCompendium(actor.uuid)) throw codeError("unsupportedActor");
 	if (operation.type === "encounter" && !game.user.isGM) throw codeError("permissionDenied");
 	if (unresolved.has(actor.uuid)) throw codeError("pending");
-	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation, epoch: epochOf(actor) };
+	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation, epoch: epochOf(actor),
+		...(requires ? { requires } : {}) };
 	unresolved.set(actor.uuid, request);
 	try { save(); } catch {
 		// Never sent, so it must not read as a pending write that will retry.

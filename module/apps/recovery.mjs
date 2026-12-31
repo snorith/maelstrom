@@ -137,11 +137,12 @@ export async function manage(actor, action) {
 }
 
 async function repair(actor) {
-	const { state } = woundRepairPlan(actor);
+	const { state, uncertain } = woundRepairPlan(actor);
 	const effect = state ? game.i18n.localize("MAELSTROM.wounds.journal.repairConfirm")
 		+ " " + game.i18n.format("MAELSTROM.combat.restoreTo", { wounds: profile(state) })
 		: game.i18n.localize("MAELSTROM.wounds.journal.repairFormer");
-	if (!await ask(game.i18n.localize("MAELSTROM.manage.repair"), `<p>${escapeHTML(effect)}</p>`,
+	const doubt = uncertain ? `<p><strong>${escapeHTML(game.i18n.localize("MAELSTROM.wounds.journal.repairUncertain"))}</strong></p>` : "";
+	if (!await ask(game.i18n.localize("MAELSTROM.manage.repair"), `<p>${escapeHTML(effect)}</p>${doubt}`,
 		game.i18n.localize("MAELSTROM.manage.repair"))) return;
 	if (await repairWoundJournal(actor)) ui.notifications.info(game.i18n.localize("MAELSTROM.wounds.journal.repaired"));
 }

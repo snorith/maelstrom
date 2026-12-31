@@ -410,3 +410,59 @@ test("the biography is saved alone, once, and never silently over someone else's
 	assert.equal(asked, before + 1, "the first save is not overwritten silently");
 	assert.equal(updates.at(-2), "first");
 });
+
+test("two biographies saved at the same moment are both kept, or the later writer chooses", async () => {
+	const { sheet } = fixture();
+	const updates = [], listeners = {};
+	let answer = null, asked = 0, crossing;
+	foundry.applications.api.DialogV2 = { wait: async () => { asked++; return answer; } };
+	sheet.actor.system = { biography: "old" };
+	// The server stores the other owner's text first. Its broadcast reaches this client before its own reply.
+	sheet.actor.update = async ({ system }) => {
+		if (crossing !== undefined) {
+			sheet.actor.system.biography = crossing;
+			Hooks.callAll("updateActor", sheet.actor, { system: { biography: crossing } }, {}, "other");
+			crossing = undefined;
+		}
+		updates.push(system.biography); sheet.actor.system.biography = system.biography;
+	};
+	const editor = { name: "system.biography", value: "old", matches: () => true, hasAttribute: () => false };
+	sheet.element = { addEventListener: (name, fn) => { listeners[name] = fn; } };
+	await sheet._onFirstRender({}, {});
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const save = async (value) => { editor.value = value; sheet._onChangeForm({}, { target: editor }); await settle(); await settle(); };
+	listeners.open({ target: editor });
+	answer = "mine";
+	await save("start");
+	asked = 0; updates.length = 0;
+	answer = null;
+	crossing = "theirs";
+	await save("mine");
+	assert.equal(asked, 1, "the writer whose save landed second is asked");
+	assert.deepEqual(updates, ["mine", "theirs<hr>mine"]);
+	assert.equal(sheet.actor.system.biography, "theirs<hr>mine");
+	// Choosing to replace leaves the save as it is.
+	answer = "mine";
+	crossing = "theirs again";
+	await save("mine 2");
+	assert.equal(asked, 2);
+	assert.equal(updates.at(-1), "theirs<hr>mine 2", "the text kept earlier still precedes this user's");
+	// A third save arrives while the question is open: keeping both keeps that one as well.
+	answer = null;
+	crossing = "theirs 3";
+	foundry.applications.api.DialogV2 = { wait: async () => { asked++; sheet.actor.system.biography = "late"; return answer; } };
+	await save("mine 2b");
+	assert.equal(updates.at(-1), "theirs 3<hr>late<hr>mine 2b");
+	foundry.applications.api.DialogV2 = { wait: async () => { asked++; return answer; } };
+	answer = "mine"; asked = 2;
+	await save("mine 2");
+	// A broadcast for another field, or one that already holds this text, is not a conflict.
+	sheet.actor.update = async ({ system }) => {
+		Hooks.callAll("updateActor", sheet.actor, { system: { race: "x" } }, {}, "other");
+		Hooks.callAll("updateActor", { uuid: "Actor.else" }, { system: { biography: "elsewhere" } }, {}, "other");
+		updates.push(system.biography); sheet.actor.system.biography = system.biography;
+	};
+	await save("mine 3");
+	assert.equal(asked, 2);
+	assert.equal(updates.at(-1), "theirs 3<hr>late<hr>mine 3");
+});

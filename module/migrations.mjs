@@ -44,6 +44,19 @@ export async function migrateWorld({ repairLegacyOrder = false } = {}) {
 	}
 }
 
+/**
+ * Core resolves normally when a hook refuses an update or a document fails
+ * validation, so a write counts only once the item holds its new order.
+ */
+const holdsOrder = (item, update) => !!item && item.sort === update.sort
+	&& foundry.utils.getProperty(item, "_source.system.order") == null;
+
+async function writeEmbeddedOrder(actor, updates) {
+	await actor.updateEmbeddedDocuments("Item", updates);
+	const kept = updates.filter((update) => !holdsOrder(actor.items.get(update._id), update));
+	if (kept.length) throw new Error(`${kept.length} of ${updates.length} weapons kept their legacy order`);
+}
+
 /** Map a legacy order value onto core sort (×1000 preserves relative order). */
 function legacyOrderToSort(item, { onlyUnsorted }) {
 	if (item.type !== "weapon") return null;
@@ -68,7 +81,7 @@ async function migrateWeaponOrderToSort() {
 		const updates = actor.items.map((i) => legacyOrderToSort(i, { onlyUnsorted: false })).filter(Boolean);
 		if (updates.length > 0) {
 			try {
-				await actor.updateEmbeddedDocuments("Item", updates);
+				await writeEmbeddedOrder(actor, updates);
 				console.log(`Maelstrom | Migrated weapon order for actor "${actor.name}" (${updates.length} items)`);
 			} catch (err) {
 				failedActorIds.add(actor.id);
@@ -102,7 +115,7 @@ async function migrateWeaponOrderToSort() {
  *      shape assumption. Persistence via the synthetic actor writes through
  *      to the delta (v13).
  * User compendia are NOT migrated (documented limitation, see README).
- * Returns true only if every collection migrated without error.
+ * Returns true only if every weapon holds its new order afterwards.
  */
 async function migrateWeaponOrderStep2(entryVersion, step1FailedActorIds) {
 	let ok = true;
@@ -115,7 +128,7 @@ async function migrateWeaponOrderStep2(entryVersion, step1FailedActorIds) {
 		const updates = actor.items.map((i) => legacyOrderToSort(i, { onlyUnsorted })).filter(Boolean);
 		if (updates.length === 0) continue;
 		try {
-			await actor.updateEmbeddedDocuments("Item", updates);
+			await writeEmbeddedOrder(actor, updates);
 			console.log(`Maelstrom | Repaired weapon order for actor "${actor.name}" (${updates.length} items)`);
 		} catch (err) {
 			ok = false;
@@ -124,14 +137,16 @@ async function migrateWeaponOrderStep2(entryVersion, step1FailedActorIds) {
 	}
 
 	// (b) standalone world items, unguarded (never touched before)
-	try {
-		for (const item of game.items) {
-			const update = legacyOrderToSort(item, { onlyUnsorted: false });
-			if (update) await item.update({ sort: update.sort, "system.order": null });
+	for (const item of game.items) {
+		const update = legacyOrderToSort(item, { onlyUnsorted: false });
+		if (!update) continue;
+		try {
+			await item.update({ sort: update.sort, "system.order": null });
+			if (!holdsOrder(item, update)) throw new Error("The weapon kept its legacy order");
+		} catch (err) {
+			ok = false;
+			console.error(`Maelstrom | Weapon order migration failed for world item "${item.name}"`, err);
 		}
-	} catch (err) {
-		ok = false;
-		console.error("Maelstrom | Weapon order migration failed for world items", err);
 	}
 
 	// (c) unlinked scene-token deltas — RAW delta source records only
@@ -149,7 +164,7 @@ async function migrateWeaponOrderStep2(entryVersion, step1FailedActorIds) {
 			}
 			if (updates.length === 0) continue;
 			try {
-				await token.actor.updateEmbeddedDocuments("Item", updates);
+				await writeEmbeddedOrder(token.actor, updates);
 				console.log(`Maelstrom | Migrated weapon order for token "${token.name}" on scene "${scene.name}" (${updates.length} items)`);
 			} catch (err) {
 				ok = false;

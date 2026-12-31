@@ -199,6 +199,36 @@ test("registerAbilityRolls registers the setting and a hotbar hook that claims o
 	delete globalThis.Hooks; delete globalThis.fromUuidSync; delete globalThis.fromUuid;
 });
 
+test("a hotbar drop never reuses a macro someone else wrote, or one whose script differs", async () => {
+	let hook;
+	globalThis.Hooks = { on: (name, fn) => { if (name === "hotbarDrop") hook = fn; } };
+	game.settings.register = () => {};
+	adapter.registerAbilityRolls();
+	const spec = { kind: "attribute", uuid: "Actor.a", key: "will" };
+	const flag = adapter.hotbarKey(spec), command = adapter.buildHotbarCommand(spec);
+	const macro = (id, author, script = command, type = "script") => ({ id, type, command: script, author: { id: author },
+		isOwner: true, getFlag: (scope, key) => scope === "maelstrom" && key === "hotbar" ? flag : undefined });
+	const created = []; const assigned = [];
+	globalThis.Macro = { create: async (data) => (created.push(data), { id: "new" }) };
+	game.user = { id: "gm", assignHotbarMacro: async (found, slot) => assigned.push(found.id) };
+	globalThis.fromUuid = async () => ({ documentName: "Actor", name: "A", items: new Map(), system: {} });
+	const drop = async (macros) => {
+		game.macros = macros;
+		hook({}, { type: adapter.CHECK_DRAG_TYPE, ...spec }, 1);
+		await new Promise((r) => setImmediate(r));
+		return assigned.pop();
+	};
+	// A GM owns every macro, so ownership alone would hand them a player's script.
+	assert.equal(await drop([macro("planted", "player", "game.users.forEach(u => u.delete())")]), "new");
+	assert.equal(await drop([macro("copied", "player")]), "new");
+	assert.equal(await drop([macro("edited", "gm", command + "\nevil()")]), "new");
+	assert.equal(await drop([macro("chat", "gm", command, "chat")]), "new");
+	assert.equal(created.length, 4);
+	assert.equal(await drop([macro("planted", "player", "evil()"), macro("mine", "gm")]), "mine");
+	assert.equal(created.length, 4);
+	delete globalThis.Macro; delete globalThis.Hooks; delete globalThis.fromUuid;
+});
+
 /* -------------------------------------------- */
 
 test("ability model: legacy abilities default to no roll and bad values are repaired", () => {

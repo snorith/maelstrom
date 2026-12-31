@@ -33,6 +33,16 @@ export function projectWoundJournal(actor, baseline) {
 	return state;
 }
 
+/**
+ * Whether the attack recorded as `event` in this history granted the counterattack
+ * card `counter` and has not been undone. Both the GM's commit and the combat
+ * dialogs ask this.
+ */
+export function counterStands(head, { event, counter }) {
+	const receipt = Array.from(head.requests.values()).find((entry) => !entry.error && entry.request.operation.event === event);
+	return receipt?.request.operation.counter === counter && !head.history.events.has(`undo:${receipt.revision}`);
+}
+
 export function validateJournalRequest(request) {
 	if (!request || !/^[a-zA-Z0-9_-]{16,64}$/.test(request.id ?? "")
 		|| typeof request.senderId !== "string" || !request.senderId) {
@@ -174,27 +184,42 @@ export function readWoundJournal(items, scope, baseline, overrides) {
 const isRelated = (stream, scope, overrides) => !overrides || overrides.baseScopes.includes(stream)
 	|| scopeActorId(stream) === scopeActorId(scope);
 
-/** The last state that replays cleanly, from a token's or character's own records or else those it inherits. */
+/**
+ * The last state that replays cleanly: the character's own records, else the
+ * history they were copied from. Revision numbers are separate in every stream,
+ * so an ancestor is chosen by parentage and never by its length. `uncertain`
+ * means nothing identified one, and the stored numbers are kept.
+ */
 function recoverWoundState(related, inherited, scope, baseline, overrides) {
 	const streams = Map.groupBy(related, (item) => journalEntry(item).scope);
-	const newest = (key) => {
+	const readable = (key) => {
 		const stream = (streams.get(key) ?? []).sort((a, b) => journalEntry(a).revision - journalEntry(b).revision);
 		for (let count = stream.length; count > 0; count--) {
-			try { return readWoundJournal(stream.slice(0, count), key, baseline); }
+			try { return { items: stream.slice(0, count), head: readWoundJournal(stream.slice(0, count), key, baseline) }; }
 			catch { /* Try without the newest record. */ }
 		}
 	};
-	const head = newest(scope) ?? [...streams.keys()].map(newest).filter(Boolean).sort((a, b) => b.revision - a.revision)[0];
-	if (head) return head.state;
-	try { return readWoundJournal(inherited, scope, baseline, overrides).state; }
-	catch { return canonical(baseline); }
+	const own = readable(scope);
+	if (own) return { state: own.head.state };
+	const others = [...streams.keys()].filter((key) => key !== scope).map(readable).filter(Boolean);
+	// The unreadable history may still name the stream it was copied from.
+	const parent = (streams.get(scope) ?? []).map(journalEntry).find((entry) => entry.revision === 1)?.parentScope;
+	const named = others.find(({ head }) => head.scope === parent);
+	if (named) return { state: named.head.state };
+	// A named stream that cannot be read leaves no way to tell which other history is the right one.
+	try {
+		const { state } = readWoundJournal([...others.flatMap(({ items }) => items), ...inherited], scope, baseline, overrides);
+		return parent ? { state, uncertain: true } : { state };
+	}
+	catch { return { state: canonical(baseline), uncertain: true }; }
 }
 
 /**
  * How to repair an invalid history: the records to delete and the wounds to
  * store. `owned` records can be deleted; `inherited` ones belong to a token's
  * base actor. The state is null when only a former actor's records are at fault,
- * and a former actor's readable stream is always kept.
+ * and a former actor's readable stream is always kept. `uncertain` is set when
+ * the wounds could not be recovered from any history.
  */
 export function planRepair(owned, inherited, scope, baseline, overrides) {
 	const { related = [], former = [] } = Object.groupBy(owned, (item) =>
@@ -207,7 +232,7 @@ export function planRepair(owned, inherited, scope, baseline, overrides) {
 		readWoundJournal([...related, ...inherited], scope, baseline, overrides);
 		return { records: broken, state: null };
 	} catch { /* The character's own history needs the repair. */ }
-	return { records: [...related, ...broken], state: recoverWoundState(related, inherited, scope, baseline, overrides) };
+	return { records: [...related, ...broken], ...recoverWoundState(related, inherited, scope, baseline, overrides) };
 }
 
 /** Marks a repair. It names the actor, because token data survives a change of Represented Actor. */
@@ -258,7 +283,7 @@ export function nextWoundRevision(head, request) {
 }
 
 /** Competing/late writers can only create the same next immutable revision. */
-export async function commitWoundRequest({ read, create, canWrite, isCurrent = () => true }, scope, request) {
+export async function commitWoundRequest({ read, create, canWrite, isCurrent = () => true, stands, clear }, scope, request) {
 	validateJournalRequest(request);
 	for (let attempt = 0; attempt < 16; attempt++) {
 		if (!await canWrite()) throw new WoundOperationError("permissionDenied");
@@ -268,6 +293,8 @@ export async function commitWoundRequest({ read, create, canWrite, isCurrent = (
 		if (existing) return journalResult(existing, request);
 		// Only a request without a receipt can have been made before a repair.
 		if (!isCurrent()) throw new WoundOperationError("historyReset");
+		// Nor can a recorded request lose what it depended on: only a new one is refused.
+		if (stands && !await stands()) throw new WoundOperationError("dependencyUndone");
 		const proposed = nextWoundRevision(head, request);
 		if (!await canWrite()) throw new WoundOperationError("permissionDenied");
 		try {
@@ -277,6 +304,11 @@ export async function commitWoundRequest({ read, create, canWrite, isCurrent = (
 		const fresh = await read();
 		const latest = readWoundJournal(fresh.items, scope, fresh.baseline, fresh.overrides);
 		if (latest.requests.has(request.id)) return journalResult(latest.requests.get(request.id), request);
+		// An item that is not a record, placed at the next revision's ID, would refuse every change.
+		if (clear && fresh.items.some((item) => item._id === proposed._id && !journalEntry(item))) {
+			await clear(proposed._id);
+			continue;
+		}
 		// Missing result is not proof of failure: the proposed creation may arrive
 		// later. A retry will reuse the same request ID and the same next revision.
 		if (latest.revision === head.revision) throw new WoundOperationError("retryableWrite");

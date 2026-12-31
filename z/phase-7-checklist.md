@@ -5,7 +5,7 @@ be exactly `maelstrom`), then restart Foundry. Do each section on v13 AND v14 if
 have both; v14 alone covers most risk.
 
 ## Boot & fresh world
-- [ ] System appears in setup with version 1.0.0, compatible
+- [ ] System appears in setup with the version in `system.json`, compatible
 - [ ] Create world, launch — no console errors on load
 - [ ] Create a character — sheet opens; all three tabs render; no errors
 - [ ] Sheet respects light AND dark theme (toggle in settings)

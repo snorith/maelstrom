@@ -16,11 +16,11 @@ export function headFor(actor, through = Infinity) {
 		actor.system._source.wounds, legacyTokenWoundOverrides(actor));
 }
 
-export async function commit(actor, head, after, label, event = "edit:" + woundRequestId(), extra = {}) {
+export async function commit(actor, head, after, label, event = "edit:" + woundRequestId(), extra = {}, requires) {
 	if (!game.user.isGM || woundStatus(actor) !== "ready") throw new Error(game.i18n.localize("MAELSTROM.combat.woundsUnavailable"));
 	const operation = { type:"encounter", event, revision:head.history.last?.revision ?? 0,
 		before:head.state, after:canonical(after), label, ...extra };
-	await actor.applyWoundOperation(operation);
+	await actor.applyWoundOperation(operation, requires ? { requires } : undefined);
 }
 
 const roundEvent = (combatId, round) => "round:" + combatId + ":" + round;

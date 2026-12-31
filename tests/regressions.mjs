@@ -160,7 +160,7 @@ test("world migration consumes retained order once and explicit repair handles s
   const world = makeItem("world", 0);
   game.user = { isGM: true };
   game.settings = { get: () => version, set: async (_id, _key, value) => { version = value; } };
-  game.actors = [{ id: "actor", name: "fixture", items: [embedded],
+  game.actors = [{ id: "actor", name: "fixture", items: Object.assign([embedded], { get: () => embedded }),
     async updateEmbeddedDocuments(_type, updates) {
       for (const update of updates) await embedded.update(update);
     }
@@ -288,4 +288,47 @@ test("malformed legacy values do not stop the rest of the migration, and default
   assert.equal(model.wounds.wounds.length, 11);
   const [first, second] = [new CharacterData({}), new CharacterData({})];
   assert.notEqual(first._source.wounds.wounds, second._source.wounds.wounds);
+});
+
+test("wounds the v0.3.3 sheet stored under bracketed keys keep their slots", () => {
+  // The old inputs were named data.wounds.wounds.[N], so the stored keys are "[0]" to "[10]".
+  const stored = Object.fromEntries(Array.from({ length: 11 }, (_, slot) => [`[${slot}]`, 0]));
+  Object.assign(stored, { "[0]": 3, "[2]": 2, "[9]": "", "[10]": 4 });
+  const model = new CharacterData({ wounds: { wounds: stored, bloodloss: 2 } });
+  assert.deepEqual(model.wounds.wounds, [3, 0, 2, 0, 0, 0, 0, 0, 0, null, 4]);
+  assert.equal(model.totalWounds, 9);
+  const plain = new CharacterData({ wounds: { wounds: { 0: 3, 10: 4, "[11]": 9, "x": 9 } } });
+  assert.deepEqual(plain.wounds.wounds, [3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4]);
+});
+
+test("world migration is stamped only when every weapon really holds its new order", async () => {
+  const { migrateWorld, MIGRATION_VERSION } = await import("../module/migrations.mjs");
+  let version = 0;
+  let refuse = true;
+  const makeItem = (id, order) => ({
+    id, type: "weapon", sort: 0,
+    _source: { system: new WeaponData({ order }).toObject() },
+    // Core resolves normally when a hook refuses an update or the document fails validation.
+    async update(data) {
+      if (refuse) return;
+      this.sort = data.sort;
+      this._source.system.order = data["system.order"];
+    }
+  });
+  const embedded = makeItem("embedded", 5), world = makeItem("world", 0), onToken = makeItem("token", 10);
+  const actorOf = (items) => ({ id: "actor", name: "fixture", items: Object.assign(items, { get: (id) => items.find((i) => i.id === id) }),
+    async updateEmbeddedDocuments(_type, updates) { for (const update of updates) await this.items.get(update._id).update(update); } });
+  game.user = { isGM: true };
+  game.settings = { get: () => version, set: async (_id, _key, value) => { version = value; } };
+  game.actors = [actorOf([embedded])];
+  game.items = [world];
+  game.scenes = [{ name: "scene", tokens: [{ name: "token", actorLink: false, actor: actorOf([onToken]),
+    delta: { _source: { get items() { return [{ _id: "token", type: "weapon", system: onToken._source.system }]; } } } }] }];
+  await migrateWorld();
+  assert.equal(version, 0, "nothing was stored, so the next load must try again");
+  refuse = false;
+  await migrateWorld();
+  assert.equal(version, MIGRATION_VERSION);
+  assert.deepEqual([embedded.sort, world.sort, onToken.sort], [6000, 1000, 11000]);
+  assert.deepEqual([embedded, world, onToken].map((item) => item._source.system.order), [null, null, null]);
 });

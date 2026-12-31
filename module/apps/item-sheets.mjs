@@ -2,11 +2,12 @@ import { CHECK_MODES } from "../data/ability-data.mjs";
 import { weaponKinds } from "../weapon-kinds.mjs";
 import { ATTRIBUTES } from "../data/character-data.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
+import { UnsavedTextMixin } from "./unsaved-text.mjs";
 
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ItemSheetV2 } = foundry.applications.sheets;
 
-class MaelstromItemSheetBase extends HandlebarsApplicationMixin(ItemSheetV2) {
+class MaelstromItemSheetBase extends UnsavedTextMixin(HandlebarsApplicationMixin(ItemSheetV2)) {
 	static DEFAULT_OPTIONS = {
 		classes: ["maelstrom", "sheet", "item"],
 		position: { width: 550, height: 620 },
@@ -41,6 +42,40 @@ class MaelstromItemSheetBase extends HandlebarsApplicationMixin(ItemSheetV2) {
 		);
 
 		return context;
+	}
+
+	/** Whether a redraw of the notes was skipped for an open editor. */
+	#skipped = false;
+
+	async _onFirstRender(context, options) {
+		await super._onFirstRender(context, options);
+		// Draw the notes that were skipped while their editor was open. A save redraws them itself.
+		this.element.addEventListener("close", ({ target }) => {
+			if (!this.#skipped || !target.matches?.("prose-mirror")) return;
+			this.#skipped = false;
+			this.render({ parts: ["description"] });
+		});
+	}
+
+	async _onRender(context, options) {
+		await super._onRender(context, options);
+		this._submitUnfocused();
+	}
+
+	/** Redrawing the notes would close an editor that is in use and discard its text. */
+	_replaceHTML(result, content, options) {
+		if (result.description) {
+			this.#skipped = this.isEditable && !!content.querySelector("prose-mirror")?.hasAttribute("open");
+			if (this.#skipped) delete result.description;
+		}
+		return super._replaceHTML(result, content, options);
+	}
+
+	_processFormData(event, form, formData) {
+		const data = super._processFormData(event, form, formData);
+		// An open editor is not redrawn, so its text may be older than the item's: only its own save sends it.
+		if (event?.target?.name !== "system.notes") delete data.system?.notes;
+		return data;
 	}
 
 	async _preparePartContext(partId, context, options) {

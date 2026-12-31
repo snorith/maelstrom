@@ -150,3 +150,36 @@ Not ready, one defect: a failed save could not be retried from an editor opened 
 arrived. Fixed, with a test. Also fixed: a failure message for a save that a newer, successful one replaced.
 Second verdict: ready. Accepted limit: if the connection drops with two biography saves waiting and does not
 come back, core leaves the page and that text is lost with only core's connection messages.
+
+## Fit-for-purpose review and outside findings (December 2026)
+A whole-repository review plus findings pasted from other reviewers. Fixed, each with a test:
+1. Wounds from v0.3.3 worlds were read as zero: their slots are stored under `"[0]"`-style keys.
+2. A hotbar shortcut reused any macro carrying the system's flag, so a player's script could run as the GM.
+   Only the user's own macro with the exact command is reused.
+3. Only a created journal record was put back. Each GM client now keeps its own copy of every record, and
+   the active GM makes a character's records match the copies whenever a player touches them: changed,
+   deleted, batch-created, written through the actor or token, a stray item on the next record's ID, a
+   token's altered copy. A first version compared against the last two readings of the history; the wound
+   review showed a harmless rename deleting the newest record, a forgery being restored as genuine, a
+   planted ID left unprotected and a token copy that core refuses to restore by update. Each is now a test.
+4. Repair chose the inherited history with the most revisions. It now follows the broken history's parent,
+   and says so in the confirmation when it had to fall back to the stored numbers.
+5. A counterattack depended on its parent's chat card. It now depends on the parent's wound record, in
+   Correction and in every retried write (`requires`, checked by the GM's commit, not stored).
+6. A player could delete or conceal a defence to roll again, or alter an attack card. The active GM keeps
+   its own record of each card as posted (`exchangeLedger` setting, last 300 cards). A card that no longer
+   matches is withdrawn and the GM is warned: the attack is void, or its defence is GM-only. A first version
+   marked the cards themselves and read them after the change; the combat review showed four ways round it
+   (strip the card's flags, plant and delete a defence for someone else, repost a deleted attack under the
+   same ID, change a card while no GM was connected), each now a test.
+7. Item sheets lost typed text on a redraw. They share the character sheet's handling, and an open notes
+   editor is neither redrawn nor sent by other fields.
+8. Two biographies saved at the same moment: the later writer is asked, as for an edit made earlier.
+9. The world migration was stamped done without reading the writes back.
+Left as it is: `processRound` refuses an encounter whose round is behind the entered one, not clamping it.
+A silent clamp would apply a round the GM did not ask for.
+Not verified in a live world: all of the above ran against fixtures and the installed field classes only.
+Token-copy restore depends on core's `restoreDocuments`. A GM must be connected for 3 to act. For 6, cards
+changed with no GM connected are found when one returns, but a card both posted and changed in that time
+is recorded as found. A GM's reroll of a withdrawn defence is a new roll: the withdrawn result is not kept.
+Accepted: Correction of a counterattack has no check after the write for a parent undone in the same instant.

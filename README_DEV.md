@@ -155,7 +155,18 @@ receipt eviction or automatic compaction; storage and replay cost grow with edit
 Derived preparation caches validated projections by full journal contents, numeric
 baseline and token overrides. Unrelated items are not cloned; unchanged preparations
 avoid replay. Authoritative commit reads always revalidate the complete history.
-Raw document APIs, external modules, and privileged journal tampering remain outside
+A player owns their character, so the server accepts their creating, changing or
+deleting a journal record from the console. Every GM client keeps a copy of each record,
+taken when the world loads and whenever a GM writes one. When a player touches a
+character's records, by an item call or through an update of the actor or token, the
+active GM compares them with its copies and warns: a forged or batch-created record
+is removed, a changed or deleted record is recreated from the copy, a stray item
+holding the next record's ID is cleared, and a token's altered or removed copy of a
+base record is discarded so it inherits the actor's record again. This needs a
+connected GM. Tampering done while no GM client is running is not undone: an
+inconsistent history is repaired from the sheet, and a consistent forgery is
+indistinguishable from a real record. Other raw
+document APIs, external modules and GM-level tampering remain outside
 the protocol guarantee. No custom Foundry server code is required.
 
 Plain HTTP LAN clients work: IDs use getRandomValues and local SHA-256.
@@ -186,14 +197,16 @@ requests have no such expiry or coordinator-session recovery requirement.
 ## Legacy note
 
 `src/system.json` is a **tombstone** — do not delete it. Pre-1.0 installs poll that
-raw-GitHub path for updates; it redirects v13+ clients to the GitHub Releases update
-channel while its legacy `minimumCoreVersion` key stops old Foundry clients from
-updating into an incompatible version. The rest of the old Foundry-v9 implementation
+raw-GitHub path for updates, and its legacy `minimumCoreVersion` key stops old Foundry
+clients from updating into an incompatible version. It cannot carry an old install
+forward: a v0.3.x manifest has no `id`, so Foundry v13+ ignores that install, and the
+system has to be installed again from the Releases manifest URL. The worlds are kept. The rest of the old Foundry-v9 implementation
 was removed after the rewrite (behavioral spec: `z/SPEC.md`; full history: `v0.3.3` tag).
 
 ## Releasing
 
-1. Bump `version` in `system.json` (and `package.json`), commit
+1. Bump `version` in `system.json`, `package.json` and `src/system.json` (there also the
+   version in its `download` URL), run `node scripts/check-load.mjs`, commit
 2. `git tag v<version> && git push --tags`
 3. `.github/workflows/release.yml` verifies the tag matches the manifest, stamps the
    `download`/`manifest` URLs, zips the system, and publishes the GitHub Release

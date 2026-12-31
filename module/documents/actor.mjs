@@ -330,8 +330,8 @@ export class MaelstromActor extends Actor {
 	}
 
 	/** Public macro API. GM clients append immutable authoritative revisions. */
-	async applyWoundOperation(operation) {
-		return this.#queueWoundOperation(() => game.maelstrom.wounds.submit(this, operation));
+	async applyWoundOperation(operation, options) {
+		return this.#queueWoundOperation(() => game.maelstrom.wounds.submit(this, operation, options));
 	}
 
 	// Preserve invocation order locally; the GM queue serializes all clients.

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { i18n, labels } from "./helpers/i18n.mjs";
 import { test } from "node:test";
-import { attack, renderExchange, postRoll } from "../module/documents/combat.mjs";
+import { attack, renderExchange, postRoll, recordExchange, watchExchange, auditExchanges, correct } from "../module/documents/combat.mjs";
+import { dependencyStands } from "../module/wound-service.mjs";
 import { WoundOperationError } from "../module/wound-operations.mjs";
 import { nextWoundRevision, readWoundJournal } from "../module/wound-journal.mjs";
 
@@ -209,4 +210,200 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 	game.user.targets=[{document:sourceToken}];
 	dialogs.push({kind:"sharp",route:"hand",mode:"public",situation:"0"});
 	assert.match((await attack(target,shield)).flavor,/rolls use a minimum target of 0/);
+});
+
+// A second exchange, set up like the first, for cards withdrawn after rolling.
+let posted=0;
+function table() {
+	const gm={id:"gm",isGM:true,name:"GM",targets:[]},player={id:"player",name:"Ann"},foe={id:"foe",name:"Bob"};
+	const messages=new Map(),warnings=[],dialogs=[],dice=[];
+	let stored={};
+	// The active GM's client sees every card as it is posted.
+	// Its record reaches the other clients through the world setting, a moment later.
+	const asGM=async fn=>{ const user=game.user; game.user=gm; try { fn(); } finally { game.user=user; } await new Promise(setImmediate); };
+	const users=new Map([gm,player,foe].map(u=>[u.id,u]));
+	users.activeGM=gm;
+	globalThis.game={i18n,messages,release:{generation:14},user:player,users,socket:{connected:true},
+		settings:{get:(_,key)=>({characterSheet:1,messageMode:"public",exchangeLedger:stored})[key],
+			set:async(_,key,value)=>{ stored=value; }}};
+	globalThis.foundry={utils:{escapeHTML:String},applications:{api:{DialogV2:{wait:()=>{
+		assert.ok(dialogs.length,"unexpected prompt");
+		return dialogs.shift();
+	}}}}};
+	globalThis.ui={notifications:{warn:m=>warnings.push(m)}};
+	globalThis.document={createElement:()=>({addEventListener(_,fn){this.click=fn;}})};
+	globalThis.ChatMessage={getSpeaker:()=>({alias:"x"})};
+	globalThis.Roll=class {
+		constructor(formula){this.formula=formula;}
+		async evaluate(){this.total=dice.shift();return this;}
+		async toMessage(data){
+			const m={...data,rolls:[this],author:game.user,id:"w"+(++posted),whisper:[],isContentVisible:true,
+				async update(change){ for (const [path,value] of Object.entries(change)) path.split(".").reduce((o,k,i,keys)=>i===keys.length-1?o[k]=value:o[k]??={},m); }};
+			messages.set(m.id,m);
+			await asGM(()=>recordExchange(m,m.author.id));
+			return m;
+		}
+	};
+	const baseline={wounds:Array(11).fill(0),bloodloss:0};
+	const all=new Map();
+	function makeActor(id,user){
+		const actor={type:"character",uuid:"Actor."+id,id,name:id,documentName:"Actor",items:[],sent:[],
+			testUserPermission:u=>u===user,get isOwner(){return game.user.isGM || game.user===user;},
+			getRollData:()=>({}),system:{_source:{wounds:baseline},attributes:{attack:{current:50},defence:{current:50}},armour:{ar:2}},
+			getActiveTokens:()=>[actor.token],
+			head(){return readWoundJournal(this.items,this.uuid,baseline);},
+			async applyWoundOperation(operation,options){
+				// The GM's commit refuses a change whose dependency no longer stands.
+				this.sent.push(options);
+				if (!await dependencyStands(options?.requires)) throw new WoundOperationError("dependencyUndone");
+				this.items.push(nextWoundRevision(this.head(),{id:"withdrawn-request-"+id+this.items.length,senderId:"gm",operation}));
+			}};
+		actor.token={documentName:"Token",uuid:"Scene.s.Token."+id,actor,name:id};
+		all.set(actor.uuid,actor); all.set(actor.token.uuid,actor.token);
+		return actor;
+	}
+	const source=makeActor("a",player),target=makeActor("b",foe);
+	const weapon=parent=>({type:"weapon",id:"sword",name:"Sword",parent,system:{kind:"sharp",damage:"3d6",attributes:{attack:"attack",defence:"defence"}}});
+	for (const actor of [source,target]) { const item=weapon(actor); actor.weapon=item; actor.items.get=()=>item; actor.items.filter=fn=>[item].filter(fn); }
+	globalThis.fromUuidSync=uuid=>all.get(uuid);
+	globalThis.fromUuid=async uuid=>all.get(uuid);
+	const button=m=>{ let b; renderExchange(m,{append:v=>{b=v;}}); return b; };
+	const undo=actor=>{
+		const head=actor.head(),last=head.history.last;
+		actor.items.push(nextWoundRevision(head,{id:"withdrawn-undo-"+actor.id+actor.items.length,senderId:"gm",operation:{type:"encounter",
+			event:"undo:"+last.revision,revision:last.revision,before:head.state,after:last.before,label:"Undo"}}));
+	};
+	return {gm,player,foe,messages,warnings,dialogs,dice,source,target,button,undo,asGM,
+		change:(m,changes,userId)=>asGM(()=>watchExchange(m,changes,userId)),
+		defend:async(card,die,user)=>{
+			game.user=user; dice.push(die); dialogs.push({weapon:"",situation:"0"});
+			await button(card).click();
+			return Array.from(messages.values()).at(-1);
+		},
+		last:()=>Array.from(messages.values()).at(-1),
+		attack:async()=>{
+			game.user=player; game.user.targets=[{document:target.token}];
+			dialogs.push({kind:"sharp",route:"hand",mode:"public",situation:"0"});
+			return attack(source,source.weapon);
+		}};
+}
+
+test("a defence deleted, hidden or rewritten after rolling is rolled again only by a GM",async () => {
+	const withdrawals={
+		deleted:async(t,bad)=>{ t.messages.delete(bad.id); await t.change(bad,null,"foe"); },
+		unflagged:async(t,bad)=>{ delete bad.flags.maelstrom.exchange; await t.change(bad,{flags:{maelstrom:{}}},"foe"); },
+		repointed:async(t,bad)=>{ bad.flags.maelstrom.exchange.parent="nope"; await t.change(bad,{flags:{maelstrom:{exchange:{parent:"nope"}}}},"foe"); },
+		rerolled:async(t,bad)=>{ bad.rolls=[{total:1}]; bad.flags.maelstrom.exchange.outcome="criticalsuccess"; await t.change(bad,{rolls:[]},"foe"); }
+	};
+	for (const [name,withdrawal] of Object.entries(withdrawals)) {
+		const t=table();
+		t.dice.push(40);
+		const card=await t.attack();
+		const bad=await t.defend(card,90,t.foe);
+		assert.equal(bad.flags.maelstrom.exchange.outcome,"fail");
+		await withdrawal(t,bad);
+		assert.match(t.warnings.pop(),/Bob deleted or changed a defence roll for b/,name);
+		game.user=t.foe;
+		assert.equal(t.button(card),undefined,name+": no second roll for the player");
+		// A modified client can still post one. It is never the selected defence.
+		const forged={...bad,id:"forged"+(++posted),author:t.foe,rolls:[{total:1}],flags:{maelstrom:{exchange:{stage:"defence",parent:card.id,weapon:"",
+			actor:t.target.uuid,outcome:"criticalsuccess",situation:0,threshold:50,edition:1}}}};
+		t.messages.set(forged.id,forged);
+		await t.asGM(()=>recordExchange(forged,"foe"));
+		game.user=t.gm;
+		assert.equal(t.button(forged),undefined,name);
+		const fresh=await t.defend(card,95,t.gm);
+		assert.equal(fresh.author,t.gm);
+		assert.ok(t.button(fresh),name+": the GM's roll resolves");
+		await t.change(fresh,{whisper:["gm"]},"gm");
+		await t.change(fresh,{flags:{"dice-so-nice":{x:1}}},"foe");
+		assert.equal(t.warnings.length,0,"a GM's change, or another module's flag, is not a withdrawal");
+	}
+});
+
+test("only the selected defence counts as withdrawn, and nobody else can withdraw it",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	const good=await t.defend(card,3,t.foe);
+	// The attacker posts a defence for the target and deletes it, hoping for a GM reroll.
+	const planted={id:"planted",author:t.player,rolls:[{total:99}],whisper:[],isContentVisible:true,
+		flags:{maelstrom:{exchange:{...good.flags.maelstrom.exchange}}}};
+	t.messages.set(planted.id,planted);
+	await t.asGM(()=>recordExchange(planted,"player"));
+	t.messages.delete(planted.id);
+	await t.change(planted,null,"player");
+	t.warnings.length=0;
+	game.user=t.gm;
+	assert.ok(t.button(good),"the real defence still stands");
+	// Cards changed while no GM was connected are found when one returns.
+	good.rolls=[{total:1}];
+	await t.asGM(auditExchanges);
+	assert.match(t.warnings.pop(),/1 combat cards were deleted or changed/);
+	assert.equal(t.button(good),undefined);
+	game.user=t.foe;
+	assert.equal(t.button(card),undefined);
+});
+
+test("an attack altered or posted again is void, and a deleted parent card cannot block a counterattack",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	const reply=await t.defend(card,90,t.foe);
+	game.user=t.gm;
+	assert.ok(t.button(reply));
+	// The attacker conceals the card, which unmatches the defence, then reveals it.
+	card.whisper=["gm"];
+	await t.change(card,{whisper:["gm"],blind:false},"player");
+	card.whisper=[];
+	await t.change(card,{whisper:[]},"player");
+	assert.match(t.warnings.pop(),/Ann changed an attack card against b/);
+	assert.equal(t.warnings.length,0);
+	assert.equal(t.button(reply),undefined);
+	assert.equal(t.button(card),undefined);
+	// Deleted and posted again under the same ID with a better roll.
+	t.dice.push(60);
+	const second=await t.attack();
+	const lost=await t.defend(second,3,t.foe);
+	t.messages.delete(second.id);
+	await t.change(second,null,"player");
+	assert.match(t.warnings.pop(),/Ann deleted an attack card against b/);
+	second.rolls=[{total:2}]; second.flags.maelstrom.exchange.outcome="criticalsuccess";
+	t.messages.set(second.id,second);
+	await t.asGM(()=>recordExchange(second,"player"));
+	assert.match(t.warnings.pop(),/Ann changed an attack card against b/);
+	game.user=t.gm;
+	assert.equal(t.button(lost),undefined);
+
+	// A failed attack against a critical defence grants a free attack.
+	t.dice.push(71);
+	const parent=await t.attack();
+	const defence=await t.defend(parent,3,t.foe);
+	game.user=t.gm;
+	t.dice.push(22);
+	t.dialogs.push({},{token:t.source.token.uuid,counter:"sword"},{kind:"sharp",route:"hand",situation:"0"});
+	await t.button(defence).click();
+	const free=t.last();
+	assert.equal(t.target.head().history.events.has("attack:"+parent.id),true);
+	// The original attacker deletes their card to escape the counterattack.
+	t.messages.delete(parent.id);
+	await t.change(parent,null,"player");
+	assert.match(t.warnings.pop(),/Ann deleted an attack card against b/);
+	t.dice.push(12);
+	t.dialogs.push({},{formula:"3d6",armour:"2"},{damage:"10",bleed:"0",stun:"0"});
+	await t.button(free).click();
+	assert.deepEqual(t.warnings,[]);
+	assert.equal(t.source.head().state.wounds[0],10);
+	assert.deepEqual(t.source.sent.at(-1).requires,{actor:t.target.uuid,event:"attack:"+parent.id,counter:free.id});
+
+	// Undo the counterattack, then its parent: Correction must not record the counterattack again.
+	t.undo(t.source);
+	t.undo(t.target);
+	const head=t.source.head();
+	await assert.rejects(correct(t.source,head,head.history.last),/no confirmed parent/);
+	assert.equal(t.source.head().state.wounds[0],0);
+	// A write still waiting from before the parent was undone is refused by the GM's commit.
+	assert.equal(await dependencyStands(t.source.sent.at(-1).requires),false);
+	assert.equal(await dependencyStands(undefined),true);
+	assert.equal(await dependencyStands({actor:t.target.uuid,event:"attack:nothing",counter:free.id}),false);
 });

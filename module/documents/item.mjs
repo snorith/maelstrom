@@ -8,7 +8,9 @@ const TYPE_ICONS = {
 export class MaelstromItem extends Item {
 	/** Only the wound coordinator creates revisions. Other items in the same request still go through. */
 	async _preCreate(data, options, user) {
-		if (this.flags?.maelstrom?.woundJournal && !isExpectedRevision(this)) {
+		// A GM puts back a record that was deleted or changed outside the wound controls.
+		const restoring = (options?.maelstromRepair || options?.restoreDelta) && user?.isGM;
+		if (this.flags?.maelstrom?.woundJournal && !isExpectedRevision(this) && !restoring) {
 			console.warn("Maelstrom | Refused a wound journal record created outside the wound coordinator.");
 			return false;
 		}
