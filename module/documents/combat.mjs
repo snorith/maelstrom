@@ -70,7 +70,8 @@ function requireIntact(message) {
 /** Whether only a GM may roll this attack's defence: the selected one was deleted or changed. */
 function gmOnlyDefence(message) {
 	const recorded = records()[message.id]?.defence;
-	return !!recorded && !intact(recorded);
+	// Once withdrawn it stays withdrawn: putting the card back must not let a player choose between two rolls.
+	return !!recorded && (!!recorded.warned || !intact(recorded));
 }
 
 // Follow-ups inherit the exact recipients, even if the active GM list changes.
@@ -444,17 +445,14 @@ export function watchExchange(message, changes, userId) {
 		// clear a withdrawal: a void attack stays void and a withdrawn defence stays the GM's to roll.
 		if (known) note(message.id,!changes ? 0 : known.void ? known : {...known,...attackEntry(message)});
 		if (parent && !all[parent].defence.warned) note(parent,{...all[parent],defence:changes ? {id:message.id,print:print(message)} : undefined});
-		return;
-	}
-	if (known && !known.void && !(changes && print(message) === known.print)) {
+	} else if (known && !known.void && !(changes && print(message) === known.print)) {
 		note(message.id,{...known,void:true});
 		warnWithdrawn(changes ? "attack" : "attackDeleted",user,changes ? message : {flags:{maelstrom:{exchange:JSON.parse(known.print)[0]}}});
-	}
-	if (parent && !all[parent].defence.warned && !(changes && print(message) === all[parent].defence.print)) {
+	} else if (parent && !all[parent].defence.warned && !(changes && print(message) === all[parent].defence.print)) {
 		note(parent,{...records()[parent],defence:{...all[parent].defence,warned:true}});
 		warnWithdrawn("defence",user,game.messages.get(parent));
 	}
-	// A message that becomes a usable card by an update, of its flags or of who can see it,
+	// A message that becomes a usable card by anyone's update, of its flags or of who can see it,
 	// is recorded as if it had just been posted.
 	if (!changes || known !== undefined || parent) return;
 	if (stageOf(message) === "defence") recordDefence(game.messages.get(card(message).parent));

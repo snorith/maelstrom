@@ -278,7 +278,7 @@ const warnTamper = (result, actor, userId) => ui.notifications.warn(
 const suspect = new Map();
 function undoTamper(actor, userId, undo) {
 	suspect.set(actor.uuid, (suspect.get(actor.uuid) ?? 0) + 1);
-	return enqueue(actor, () => untilDisconnect(undo)).then((result) => warnTamper(result, actor, userId), (error) => {
+	return enqueue(actor, () => untilDisconnect(undo)).then((result) => { if (result) warnTamper(result, actor, userId); }, (error) => {
 		console.error("Maelstrom | Could not undo a wound record changed outside the wound controls", error);
 		warnTamper("tamperKept", actor, userId);
 	}).finally(() => {
@@ -291,8 +291,14 @@ const byGM = (userId) => !!game.users.get(userId)?.isGM;
 const onActor = (item) => item.parent?.documentName === "Actor";
 // Core reports a replaced or deleted field under an operator key.
 const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => key.replace(/^(?:==|-=)/, "") === name);
-const removeForged = (actor, id) => async () => {
-	if (actor.items.has(id)) await actor.deleteEmbeddedDocuments("Item", [id], repairing);
+/**
+ * Remove the item the player was seen to create, and only that one: by the time
+ * this runs a GM's valid record may hold the same ID.
+ */
+const removeForged = (item) => async () => {
+	const actor = item.parent;
+	if (actor.items.get(item.id) !== item || !witnessed.has(witnessKey(actor, item.id))) return null;
+	await actor.deleteEmbeddedDocuments("Item", [item.id], repairing);
 	return "tamperRemoved";
 };
 
@@ -302,7 +308,7 @@ export function recordCreated(item, _options, userId) {
 	const key = witnessKey(item.parent, item.id);
 	if (byGM(userId)) return void witnessed.delete(key);
 	witnessed.add(key);
-	if (journalEntry(item) && isActiveGM()) return undoTamper(item.parent, userId, removeForged(item.parent, item.id));
+	if (journalEntry(item) && isActiveGM()) return undoTamper(item.parent, userId, removeForged(item));
 }
 
 /** A player changed a record, or turned an item into one. Only an item this client saw the player create is removed. */
@@ -311,7 +317,7 @@ export function recordUpdated(item, changes, _options, userId) {
 	const touched = writesKey(changes, "flags") && /maelstrom/.test(JSON.stringify(changes));
 	const record = journalEntry(item);
 	if (!record && !touched) return;
-	if (record && witnessed.has(witnessKey(item.parent, item.id))) return undoTamper(item.parent, userId, removeForged(item.parent, item.id));
+	if (record && witnessed.has(witnessKey(item.parent, item.id))) return undoTamper(item.parent, userId, removeForged(item));
 	warnTamper("tamperUnknown", item.parent, userId);
 }
 
@@ -324,10 +330,15 @@ export function recordDeleted(item, _options, userId) {
 	return undoTamper(actor, userId, async () => {
 		const delta = actor.parent?.delta?.collections.items;
 		if (delta?.isTombstone(item.id)) await discardCopies(actor, [item.id]);
-		else if (!actor.items.has(item.id)) {
+		else {
+			// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
+			if (actor.items.has(item.id)) {
+				if (!witnessed.has(witnessKey(actor, item.id))) return "tamperKept";
+				await actor.deleteEmbeddedDocuments("Item", [item.id], repairing);
+			}
 			const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing, keepId: true });
 			if (!made?.length) throw new Error("The record could not be put back.");
-		} else return "tamperKept";
+		}
 		return "tamperRestored";
 	});
 }

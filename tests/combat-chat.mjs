@@ -505,6 +505,20 @@ test("an attack the GM holds no record of is worth nothing to a player, however 
 	game.user=g.foe;
 	assert.equal(g.button(attacked),undefined,"deleting the altered card does not return the roll");
 
+	// Putting the altered card back as it was does not let the player choose between two rolls.
+	const two=table();
+	two.dice.push(40);
+	const struck=await two.attack();
+	const first=await two.defend(struck,60,two.foe);
+	first.whisper=["foe"];
+	await two.change(first,{whisper:["foe"]},"foe");
+	const gmRoll=await two.defend(struck,90,two.gm);
+	first.whisper=[];
+	await two.change(first,{whisper:[]},"foe");
+	game.user=two.gm;
+	assert.equal(two.button(first),undefined,"the withdrawn roll stays withdrawn");
+	assert.ok(two.button(gmRoll));
+
 	// A defence that becomes eligible by a change of audience alone is recorded then.
 	const w=table();
 	w.dice.push(40);

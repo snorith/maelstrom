@@ -299,6 +299,28 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(state(actor).wounds[0], 9, "the late change meets the restored record and is refused as out of date");
 	warnings.length = 0;
 
+	// Deleted and a forgery planted under the same ID at once: the forgery goes and the record returns.
+	const victim = newest();
+	actor.own.delete(victim.id);
+	const restored = service.recordDeleted(victim, {}, "player");
+	const fake = actor.add(victim.toObject());
+	fake.flags.maelstrom.woundJournal.state.wounds[0] = 0;
+	await Promise.all([restored, service.recordCreated(fake, {}, "player")]);
+	assert.deepEqual(newest().flags.maelstrom.woundJournal, original);
+	assert.equal(state(actor).wounds[0], 9);
+	// A forgery created and deleted while the GM's own record for that ID is on its way: the queued removal must not take the GM's.
+	const next = record(actor, 7);
+	const early = actor.add(structuredClone(next));
+	const removal = service.recordCreated(early, {}, "player");
+	actor.own.delete(early.id);
+	service.recordDeleted(early, {}, "player");
+	const valid = actor.add(next);
+	service.recordCreated(valid, {}, "gm");
+	await removal;
+	assert.equal(actor.own.get(valid.id), valid, "a valid record under a once-forged ID is kept");
+	actor.own.delete(valid.id);
+	warnings.length = 0;
+
 	// A rewritten record cannot be put back: nothing is deleted or guessed, and the GM is told.
 	const count = Array.from(actor.items).length;
 	const rewritten = Array.from(actor.items)[1];
