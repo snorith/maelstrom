@@ -588,12 +588,12 @@ export function auditExchanges() {
 	// Only recent cards: an old attack that was dropped is not learnt again. The older ones are
 	// recorded as spent, by ID, or an update of one would later be taken for a card that became usable.
 	// They go in ahead of the rest, oldest first, so that when there are too many the oldest are the
-	// ones forgotten. Oldest by the server's creation time: the chat log is in the order of a time the
-	// author supplies, and a new card placed among the old ones must not be the one that moves the boundary.
-	const attacks = Array.from(game.messages.values()).filter(message => stageOf(message) === "attack");
+	// ones forgotten. Recent and oldest are by the server's creation time: the chat log is in the order
+	// of a time the author supplies, which must not decide what is read or where the boundary falls.
+	const attacks = Array.from(game.messages.values()).filter(message => stageOf(message) === "attack")
+		.sort((a,b) => createdAt(a) - createdAt(b));
 	const known = records();
-	const old = attacks.slice(0,-LEDGER_SIZE).filter(message => known[message.id] === undefined)
-		.sort((a,b) => createdAt(a) - createdAt(b)).map(message => [message.id,0]);
+	const old = attacks.slice(0,-LEDGER_SIZE).filter(message => known[message.id] === undefined).map(message => [message.id,0]);
 	if (old.length) settle({...Object.fromEntries(old),...known});
 	attacks.slice(-LEDGER_SIZE).forEach(message => learnAttack(message));
 	if (count) ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn.offline",{count}),{permanent:true});

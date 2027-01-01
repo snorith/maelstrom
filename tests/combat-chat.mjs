@@ -821,7 +821,7 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	assert.equal(tie.button(oldest),undefined);
 
 	// More old attacks than the spent records hold. A player gives a new card an old chat time, so it
-	// sorts among the oldest: it is not the one forgotten, and the boundary does not pass the waiting attacks.
+	// sorts among the oldest in the log: the audit goes by the server's time, and reads it as the newest.
 	const many=table();
 	many.gm.away=true;
 	for (let i=0;i<2320;i++) { many.dice.push(50); await many.attack(); }
@@ -832,9 +832,24 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	many.gm.away=false;
 	await many.asGM(auditExchanges);
 	assert.ok(game.settings.get(null,"exchangeFloor") < waiting._stats.createdTime);
-	assert.equal(game.settings.get(null,"exchangeLedger")[fresh.id],0,"the misplaced card is spent, not forgotten");
+	assert.ok(game.settings.get(null,"exchangeLedger")[fresh.id],"the misplaced card is read as the recent card it is");
 	game.user=many.foe;
 	assert.ok(many.button(waiting),"an attack waiting for the GM is still learnt");
+	// Many cards created later but placed earlier in the log do not push a waiting attack out of what is read.
+	const shuffled=table();
+	shuffled.gm.away=true;
+	shuffled.dice.push(40);
+	const early=await shuffled.attack();
+	for (let i=0;i<2310;i++) { shuffled.dice.push(50); await shuffled.attack(); }
+	const later=Array.from(shuffled.messages.values()).slice(1);
+	// The waiting attack is the oldest by the server's time and is deliberately left last in the log.
+	shuffled.messages.clear();
+	for (const m of [...later,early]) shuffled.messages.set(m.id,m);
+	shuffled.gm.away=false;
+	await shuffled.asGM(auditExchanges);
+	assert.equal(game.settings.get(null,"exchangeLedger")[early.id],undefined,"its place in the log earns an old card nothing");
+	assert.ok(game.settings.get(null,"exchangeLedger")[later.at(-1).id]);
+	assert.ok(game.settings.get(null,"exchangeFloor") < later.at(-300)._stats.createdTime,"and the boundary stays behind every card that is read");
 	// A second audit finds the same record and sends nothing.
 	let writes=0;
 	const set=game.settings.set;

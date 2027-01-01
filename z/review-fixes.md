@@ -266,13 +266,19 @@ Two further outside findings, both fixed with tests:
   posted. A first version moved `exchangeFloor` past them instead: Codex found that an attack waiting for
   a GM in the same millisecond was then never learnt, and that Foundry 14 gives an old card a creation
   time when it is updated. With more than 2,300 attack cards the oldest are still covered only by the
-  boundary in time. They are chosen by the server's creation time, not by their place in the chat log,
-  which follows a time the author supplies (Codex, round 4): a new card placed among the old ones is
-  recorded as spent and does not move the boundary. A card with no creation time at all that is among
+  boundary in time. The audit reads the 300 newest attacks by the server's creation time, not by their place
+  in the chat log, which follows a time the author supplies (Codex, rounds 4 and 5): where a card sits in
+  the log decides neither whether it is read nor where the boundary falls, and the ones forgotten are the
+  oldest of all. A card with no creation time at all that is among
   those forgotten could still be learnt after an update on Foundry 14; attack cards have only ever been
   made on cores that stamp one.
 
 Limits left:
+- The record is bounded, so it can be flooded. An attack posted while no GM is connected is not learnt if
+  more than 300 attack cards are created after it before a GM returns; it has to be made again. Nothing is
+  gained by the flood, and the cards that did it are in the log under their author's name.
+- On overflow of the spent records an attack waiting for a GM is refused if it shares its millisecond with
+  the newest card forgotten, which is at least 2,000 attack cards older.
 - A setting write already on its way when another GM becomes the active one can land after that GM's
   and replace it. It needs a handoff within one round trip of a card being recorded.
 - While the record cannot be stored, players and other GMs work from the stored one. A defence withdrawn
