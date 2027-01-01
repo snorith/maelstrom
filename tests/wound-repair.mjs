@@ -423,6 +423,23 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(Array.from(built.items).length, 2);
 	assert.match(warnings.pop(), /has been removed/);
 
+	// Both records deleted in one request. Core removes them all before it reports any, so each alone
+	// looks unneeded: the empty history reads. They are judged together and both are put back.
+	const pair = makeActor("Actor.pair");
+	users.activeGM = null;
+	const made = pair.add(record(pair, 5));
+	await service.recordCreated(made, {}, "player");
+	users.activeGM = gm;
+	await service.submitWoundOperation(pair, set(6, 5));
+	const follower = Array.from(pair.items).at(-1);
+	warnings.length = 0;
+	pair.own.delete(made.id); pair.own.delete(follower.id);
+	await Promise.all([service.recordDeleted(made, {}, "player"), service.recordDeleted(follower, {}, "player")]);
+	assert.equal(service.woundStatus(pair), "ready");
+	assert.equal(state(pair).wounds[0], 6);
+	assert.equal(Array.from(pair.items).length, 2);
+	assert.deepEqual(warnings.map((text) => /put back as it was/.test(text)), [true], "one warning for the one deletion");
+
 	// Anything a GM does is left alone, and an actor's other updates are not reported.
 	warnings.length = 0;
 	await service.actorItemsUpdated(actor, { name: "x" }, {}, "player");

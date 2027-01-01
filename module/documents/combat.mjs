@@ -5,7 +5,7 @@ import { counterStands } from "../wound-journal.mjs";
 import { edition } from "../settings.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
 import { escapeHTML } from "../display.mjs";
-import { actionErrorText, isActiveGM } from "../wound-service.mjs";
+import { actionErrorText, isActiveGM, writesKey } from "../wound-service.mjs";
 import { attackKinds } from "../weapon-kinds.mjs";
 import { stackNamedTerms } from "../rolls.mjs";
 import { describeTarget } from "../roll-target.mjs";
@@ -124,8 +124,9 @@ async function storeLedger() {
 	if (!value && raised <= storedFloor()) return;
 	try {
 		if (raised > storedFloor()) await game.settings.set(SYSTEM_ID,FLOOR,raised);
-		// Nothing is sent when the audit arrives at the record that is already stored.
-		if (value && !isStored(value) && isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
+		// The trimmed record is not stored before its boundary is: the boundary is all that says the
+		// attacks dropped from it were spent. Nothing is sent when the record is already the stored one.
+		if (value && storedFloor() >= raised && !isStored(value) && isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
 	} catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
 	// A later change has queued its own write.
 	if (ledger !== value) return;
@@ -272,7 +273,9 @@ function selectedDefence(message,target) {
 		// racing the first refers to the old ID and cannot win.
 		// The roll a GM replacement named may be the one that was withdrawn.
 		// So may the recorded one be, when the GM first saw the exchange with a replacement already made.
-		if (def.replaces === undefined || (gmOnly && !selected) || reply.id === recorded?.id) selected ??= reply;
+		// In place of a withdrawn defence only a GM roll made to replace it counts, which names it:
+		// not one that was already there and lost to it.
+		if (gmOnly ? def.replaces === recorded.id : def.replaces === undefined || reply.id === recorded?.id) selected ??= reply;
 		else if (selected && reply.author.isGM && def.replaces === selected.id) selected = reply;
 	}
 	return selected;
@@ -295,6 +298,8 @@ async function defend(message, stale) {
 	const item = target.items.get(data.weapon);
 	const attr = item?.system.attributes.defence ?? "defence";
 	const reply = {stage:"defence",parent:message.id,weapon:item?.id ?? "",actor:target.uuid};
+	// A GM's roll in place of a withdrawn defence names it, which tells it from a roll that merely competed with it.
+	if (!stale && gmOnlyDefence(message,target)) reply.replaces = records()[message.id].defence.id;
 	binding(message);
 	// The card may have been changed while the question was open.
 	requireIntact(message);
@@ -596,6 +601,8 @@ export function auditExchanges() {
 	const old = attacks.slice(0,-LEDGER_SIZE).filter(message => known[message.id] === undefined).map(message => [message.id,0]);
 	if (old.length) settle({...Object.fromEntries(old),...known});
 	attacks.slice(-LEDGER_SIZE).forEach(message => learnAttack(message));
+	// Withdrawals from an earlier spell as the active GM that never reached storage are stored now.
+	if (unsent.size) queueLedger();
 	if (count) ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn.offline",{count}),{permanent:true});
 }
 
@@ -616,5 +623,14 @@ export function ledgerChanged(value) {
 		for (const message of [game.messages.get(id),game.messages.get(entry.defence?.id)]) {
 			if (message && document.querySelector?.(`.chat-message[data-message-id="${message.id}"]`)) ui.chat?.updateMessage?.(message);
 		}
+	}
+}
+
+/** Who owns a character decides who may defend it, and whether a recorded defence still counts: the cards on screen are drawn again. */
+export function ownershipChanged(_actor, changes) {
+	if (!writesKey(changes,"ownership")) return;
+	for (const element of document.querySelectorAll?.(".chat-message[data-message-id]") ?? []) {
+		const message = game.messages.get(element.dataset.messageId);
+		if (["attack","defence"].includes(stageOf(message))) ui.chat?.updateMessage?.(message);
 	}
 }

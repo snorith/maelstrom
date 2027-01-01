@@ -333,21 +333,22 @@ const warnTamper = (result, actor, userId) => ui.notifications.warn(
 
 // A commit waits while an actor is listed here, so nothing is built on a record about to be removed or restored.
 const suspect = new Map();
+function hold(actor, by) {
+	const held = (suspect.get(actor.uuid) ?? 0) + by;
+	held ? suspect.set(actor.uuid, held) : suspect.delete(actor.uuid);
+}
 function undoTamper(actor, userId, undo) {
-	suspect.set(actor.uuid, (suspect.get(actor.uuid) ?? 0) + 1);
+	hold(actor, 1);
 	return enqueue(actor, () => untilDisconnect(undo)).then((result) => { if (result) warnTamper(result, actor, userId); }, (error) => {
 		console.error("Maelstrom | Could not undo a wound record changed outside the wound controls", error);
 		warnTamper("tamperKept", actor, userId);
-	}).finally(() => {
-		const left = suspect.get(actor.uuid) - 1;
-		left ? suspect.set(actor.uuid, left) : suspect.delete(actor.uuid);
-	});
+	}).finally(() => hold(actor, -1));
 }
 
 const byGM = (userId) => !!game.users.get(userId)?.isGM;
 const onActor = (item) => item.parent?.documentName === "Actor";
 // Core reports a replaced or deleted field under an operator key.
-const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => key.replace(/^(?:==|-=)/, "") === name);
+export const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => key.replace(/^(?:==|-=)/, "") === name);
 const sourcesOf = (actor, without = () => false) => Array.from(actor.items).filter((item) => !without(item)).map((item) => item._source ?? item);
 /** Whether these items make a readable history for the actor. */
 function reads(actor, sources) {
@@ -401,30 +402,55 @@ export function recordUpdated(item, changes, _options, userId) {
 	warnTamper("tamperUnknown", item.parent, userId);
 }
 
+// Core removes every item of one deletion before it reports any of them, so the records deleted
+// together are judged together: each alone can look unneeded when the rest of the history is gone too.
+const deletions = new Map();
 /** A player deleted a record. Core hands over the deleted item, so it is put back as it was a moment ago. */
 export function recordDeleted(item, _options, userId) {
 	if (!onActor(item) || byGM(userId)) return;
-	const actor = item.parent, key = witnessKey(actor, item.id), forged = witnessed.has(key), record = journalEntry(item);
-	// A forgery removed by its own author stays removed. One that was kept because valid records
-	// were built on it is put back like any other record: without it they cannot be read.
-	const needed = forged && !!record && !reads(actor, sourcesOf(actor)) && reads(actor, [...sourcesOf(actor), item._source ?? item.toObject()]);
-	if (forged && !needed) return void witnessed.delete(key);
-	if (!record || !isActiveGM()) return;
+	const actor = item.parent;
+	let batch = deletions.get(actor.uuid);
+	if (!batch) {
+		batch = { items: [] };
+		deletions.set(actor.uuid, batch);
+		// No commit reads the history between the deletion and the decision about it.
+		hold(actor, 1);
+		batch.done = Promise.resolve().then(() => {
+			deletions.delete(actor.uuid);
+			return restoreDeleted(actor, userId, batch.items);
+		}).finally(() => hold(actor, -1));
+	}
+	// Whether a player made it is settled now: by the time the batch is judged its ID may hold another item.
+	batch.items.push({ item, forged: witnessed.delete(witnessKey(actor, item.id)) });
+	return batch.done;
+}
+
+function restoreDeleted(actor, userId, deleted) {
+	const key = (item) => witnessKey(actor, item.id), source = (item) => item._source ?? item.toObject();
+	const records = deleted.filter(({ item }) => journalEntry(item));
+	const genuine = records.filter(({ forged }) => !forged).map(({ item }) => item);
+	// A forgery removed by its own author stays removed. Those that were kept because valid records
+	// were built on them are put back like any other record: without them the rest cannot be read.
+	const after = [...sourcesOf(actor), ...genuine.map(source)], kept = records.filter(({ forged }) => forged).map(({ item }) => item);
+	const needed = kept.length && !reads(actor, after) && reads(actor, [...after, ...kept.map(source)]) ? kept : [];
+	const back = [...genuine, ...needed];
+	if (!back.length || !isActiveGM()) return;
 	return undoTamper(actor, userId, async () => {
 		const delta = actor.parent?.delta?.collections.items;
-		if (delta?.isTombstone(item.id)) await discardCopies(actor, [item.id]);
-		else {
+		let result = "tamperRestored";
+		for (const item of back) {
+			if (delta?.isTombstone(item.id)) { await discardCopies(actor, [item.id]); continue; }
 			// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
 			if (actor.items.has(item.id)) {
-				if (!witnessed.has(key)) return "tamperKept";
+				if (!witnessed.has(key(item))) { result = "tamperKept"; continue; }
 				await removeItem(actor, item.id, repairing());
 			}
 			const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing(), keepId: true });
 			if (!made?.length) throw new Error("The record could not be put back.");
 			// It is still a record a player made.
-			if (needed) witnessed.add(key);
+			if (needed.includes(item)) witnessed.add(key(item));
 		}
-		return "tamperRestored";
+		return result;
 	});
 }
 

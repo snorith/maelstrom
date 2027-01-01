@@ -297,3 +297,26 @@ GM's change of ownership, none of which a player can cause.
   says the numbers are "stored wound numbers", which is then inexact. Unchanged from before.
 - A record deleted by a player is noticed only when the deletion reaches the GM: a commit that read storage
   in the moment before still sees the shortened history.
+
+### Fourth outside review (1 January 2027)
+
+Seven findings, all reproduced and fixed, each with a test that fails on the earlier code.
+- Core removes every item of one deletion before it reports any. A kept player-made record and the GM's
+  record after it, deleted together, each looked unneeded alone; only the second was put back, into an
+  invalid history. The records of one deletion are now judged and put back together.
+- The trimmed card record was stored even when the write of its boundary (`exchangeFloor`) was refused,
+  which lost the only evidence that the dropped attacks were spent. The record now waits for the boundary.
+- When a withdrawn defence made the roll GM-only, a GM roll that had merely competed with it and lost was
+  taken as the replacement. A GM's replacement now names the defence it replaces (`replaces`), and only
+  such a roll counts. A GM reroll made under the earlier code carries no name and has to be rolled again.
+- Withdrawals that never reached storage were stored only on the next change of the record. The audit
+  that runs when a window becomes the active GM now queues them.
+- Use Mine at a second biography question dropped the text kept at the first when the other save landed
+  after this one's write, and kept it when it landed before. It now keeps what was accepted before in
+  both cases, and refuses only the text it was asked about.
+- Nothing redrew the cards when a defender's player lost the character, so the GM was not offered the
+  replacement defence without a reload. Cards on screen are drawn again when an actor's ownership changes.
+  A change of a user's role, or of a base actor's ownership seen through an unlinked token, arrives the
+  same way only if core reports it as an actor update; otherwise a reload is needed.
+- A copy with no record of its own and a wholly unreadable inherited history was repaired to its stored
+  numbers without the warning that says so. The plan is now `uncertain` there too.

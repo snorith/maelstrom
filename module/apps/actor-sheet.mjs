@@ -193,8 +193,10 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				if (replace && now === saved) break;
 				// Use Mine discards the text that was asked about, but not one saved since, which this user has not seen.
 				let kept = replace ? (now === crossed ? "" : now) : now === saved || now === crossed ? crossed : `${crossed}<hr>${now}`;
-				// What Keep Both kept earlier in this save stays kept, unless the newer text already holds it.
-				const earlier = replace ? "" : (biography.before ?? "").replace(/<hr>$/, "");
+				// What Keep Both kept earlier stays kept, unless the newer text already holds it. Use Mine
+				// refuses the text it was asked about, not what was accepted before: else the result would
+				// depend on whether the other save landed before this one's write or after it.
+				const earlier = (biography.before ?? "").replace(/<hr>$/, "");
 				if (earlier && !kept.includes(earlier)) kept = kept ? `${kept}<hr>${earlier}` : earlier;
 				merged.add(crossed).add(now);
 				// Nothing precedes this user's text when what was kept is empty.

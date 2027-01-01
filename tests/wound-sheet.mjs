@@ -514,5 +514,35 @@ test("two biographies saved at the same moment are both kept, or the later write
 	crossings.push("theirs last");
 	answer = "mine";
 	await save("mine 6"); await settle();
-	assert.equal(sheet.actor.system.biography, "mine 6", "Use Mine does not keep the text it was asked about");
+	assert.equal(sheet.actor.system.biography, "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late<hr>mine 6",
+		"Use Mine refuses the text it was asked about, and keeps what was accepted before");
+	// Keep Both for one crossing save, then Use Mine for the next. Whether that second save lands before
+	// this one's write or after it, the first choice stands.
+	for (const after of [false, true]) {
+		const { sheet: other } = fixture();
+		// The first answer is for the text that was stored before the editor opened.
+		const sent = [], answers = ["mine", null, "mine"], waiting = ["B", "C"];
+		foundry.applications.api.DialogV2 = { wait: async () => answers.shift() };
+		other.actor.system = { biography: "old" };
+		const cross = () => {
+			const text = waiting.shift();
+			if (text === undefined) return;
+			other.actor.system.biography = text;
+			Hooks.callAll("updateActor", other.actor, { system: { biography: text } }, {}, "other");
+		};
+		other.actor.update = async ({ system }) => {
+			// The first crossing save lands before this write. The second lands before it or after it.
+			if (!after || waiting.length === 2) cross();
+			sent.push(system.biography); other.actor.system.biography = system.biography;
+			if (after && waiting.length === 1 && sent.length === 2) cross();
+		};
+		const handlers = {}, field = { name: "system.biography", value: "old", matches: () => true, hasAttribute: () => false };
+		other.element = { addEventListener: (name, fn) => { handlers[name] = fn; } };
+		await other._onFirstRender({}, {});
+		handlers.open({ target: field });
+		field.value = "A";
+		other._onChangeForm({}, { target: field });
+		for (let turn = 0; turn < 6; turn++) await settle();
+		assert.equal(other.actor.system.biography, "B<hr>A", `the text kept at the first question survives Use Mine at the second (${after ? "after" : "before"} the write)`);
+	}
 });

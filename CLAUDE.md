@@ -84,6 +84,7 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
   A kept player-made record is recreated like any other when its author deletes it.
+  Records deleted in one request are judged together: core removes them all before it reports any.
   Core returns normally when a hook refuses a deletion, so each removal is checked:
   a stray item that cannot be cleared blocks the request (`recordBlocked`).
   Never persist an asynchronously computed wound snapshot back to Actor.system:
@@ -97,7 +98,8 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   (never valid, and it writes no epoch when that alone mends the history). `woundRepairPlan`
   plans as if that were done and sets `restores`, so the GM is asked about what will happen.
   A broken history whose first record names a parent that cannot be read, or none,
-  is repaired to the stored numbers: no other readable history is adopted.
+  is repaired to the stored numbers: no other readable history is adopted. Whenever a repair
+  leaves only stored numbers the plan is `uncertain`, so the GM is told.
   `inheritedHead` picks the stream a copy or token starts from. Streams of a token's
   former Represented Actor are ignored; anything ambiguous fails closed.
   No leases/release/recovery for journal operations. Reload/reconnect resumes pending
@@ -114,13 +116,16 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   posted, in the hidden `exchangeLedger` world setting, which players cannot write. An
   attack that stops matching its record is void; a recorded defence that stops matching
   is withdrawn and rolled again only by a GM. So is one that no longer qualifies (its
-  author lost the character, or a GM changed who sees it). No other card can take a recorded one's place.
+  author lost the character, or a GM changed who sees it). The GM's new roll names the one it
+  replaces (`replaces`): a GM roll that merely competed with it does not count. Cards on screen are
+  drawn again when a character's ownership changes. No other card can take a recorded one's place.
   An attack with no record cannot be defended or resolved at all, and every client
   compares the card with its record again whenever it is used, Correction included. The GM's
   working copy of the record is kept until the stored setting is seen to match it; a refused
   or failed write is tried again. A window that stops being the active GM drops its copy and
   starts no further write (one already sent cannot be recalled). It keeps the withdrawals that never
-  reached storage, and stores them when it is active again. An evicted record is
+  reached storage, and stores them when it is active again (the audit on taking over queues them).
+  A trimmed record is never stored before the boundary that covers what it drops. An evicted record is
   kept as spent, and when spent records are forgotten the `exchangeFloor` setting keeps
   the server's creation time of the newest one: no older attack is learnt again. The audit
   reads the 300 newest attacks by the server's creation time (the chat log follows a time the

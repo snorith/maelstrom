@@ -154,3 +154,6 @@ None of this has been run in a live world. Do the first two before anything else
 - On an unlinked token, delete a wound record inherited from its actor with no GM connected, then as GM use Repair history. The prompt must say the actor's records are put back, and not offer to restore stored numbers.
 - In a world with more than 300 attack cards in chat, load as GM, then edit an old attack card's flags as a player. It must not gain **Defend**. Post a new attack: it must.
 - With two GMs connected, have the active one disconnect in the middle of an exchange. The other must be able to resolve it, and the first, on return, must not undo that.
+- From a player's console delete two wound records of their character in one call (`actor.deleteEmbeddedDocuments("Item", [id1, id2])`). Both must return and the history must stay readable.
+- Have a player and the GM both roll a defence for the same attack, then delete the player's as the player. The GM's earlier roll must not get **Resolve**; the attack must offer the GM **Defend**.
+- With an exchange on screen, take the defending character away from its player. The attack card must offer the GM **Defend** without a reload.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { i18n, labels } from "./helpers/i18n.mjs";
 import { test } from "node:test";
-import { attack, renderExchange, postRoll, recordExchange, watchExchange, auditExchanges, ledgerChanged, correct } from "../module/documents/combat.mjs";
+import { attack, renderExchange, postRoll, recordExchange, watchExchange, auditExchanges, ledgerChanged, ownershipChanged, correct } from "../module/documents/combat.mjs";
 import { dependencyStands } from "../module/wound-service.mjs";
 import { WoundOperationError } from "../module/wound-operations.mjs";
 import { nextWoundRevision, readWoundJournal } from "../module/wound-journal.mjs";
@@ -241,7 +241,7 @@ function table() {
 		settings:{get:(_,key)=>({characterSheet:1,messageMode:"public",exchangeLedger:stored,exchangeFloor:lowest})[key],
 			set:async(_,key,value)=>{
 				if (store.failing) throw new Error("The write failed.");
-				if (store.refused) return;
+				if (store.refused || (store.floorRefused && key==="exchangeFloor")) return;
 				key==="exchangeLedger" ? stored=JSON.parse(JSON.stringify(value)) : lowest=value;
 			}}};
 	globalThis.foundry={utils:{escapeHTML:String},applications:{api:{DialogV2:{wait:()=>{
@@ -767,9 +767,9 @@ test("a GM that stops being the active one does not write its older record over 
 	ledgerChanged(game.settings.get(null,"exchangeLedger"));
 	assert.equal(game.settings.get(null,"exchangeLedger")[struck.id].void,undefined,"the mark never reached storage");
 	assert.equal(w.button(reply),undefined,"this window still refuses the attack it saw withdrawn");
+	// Active again. Nothing else changes the record, so the audit that runs on taking over must store the mark.
 	game.users.activeGM=w.gm;
-	ledgerChanged(game.settings.get(null,"exchangeLedger"));
-	await new Promise(setImmediate);
+	await w.asGM(auditExchanges);
 	assert.equal(game.settings.get(null,"exchangeLedger")[struck.id].void,true,"and stores the mark once it is the active GM again");
 	assert.equal(w.button(reply),undefined);
 });
@@ -856,4 +856,71 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	game.settings.set=async(...args)=>{ writes++; return set(...args); };
 	await many.asGM(auditExchanges);
 	assert.equal(writes,0);
+});
+
+test("the record is not trimmed in storage before the boundary that replaces what it drops",async t0 => {
+	const t=table();
+	t0.mock.method(console,"error",()=>{});
+	t0.mock.timers.enable({apis:["setTimeout"]});
+	t.dice.push(40);
+	const old=await t.attack();
+	// A hook refuses the boundary, and core returns normally.
+	t.store.floorRefused=true;
+	for (let i=0;i<2400;i++) { t.dice.push(50); await t.attack(); }
+	const stored=game.settings.get(null,"exchangeLedger");
+	assert.ok(stored[old.id] !== undefined || game.settings.get(null,"exchangeFloor") >= old._stats.createdTime,
+		"storage still says the old attack is known, or holds the boundary that says it was spent");
+	t.store.floorRefused=false;
+	t.dice.push(50);
+	await t.attack();
+	assert.ok(game.settings.get(null,"exchangeFloor") >= old._stats.createdTime);
+	assert.equal(game.settings.get(null,"exchangeLedger")[old.id],undefined,"the trimmed record follows its boundary");
+	t0.mock.timers.reset();
+});
+
+test("a GM roll that competed with the recorded defence does not take its place when that defence is withdrawn",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	const first=await t.defend(card,90,t.foe);
+	// The GM rolled for the same attack a moment later. The player's roll was first and is the defence.
+	const rival={...first,id:"rival"+(++posted),author:t.gm,rolls:[{total:3,formula:"1d100"}],
+		flags:{maelstrom:{exchange:{...first.flags.maelstrom.exchange,outcome:"criticalsuccess"}}}};
+	t.messages.set(rival.id,rival);
+	await t.asGM(()=>recordExchange(rival,"gm"));
+	game.user=t.gm;
+	assert.equal(t.button(rival),undefined);
+	assert.ok(t.button(first));
+	// The player deletes their roll. The GM is asked for a fresh one: the roll already on the table is not it.
+	t.messages.delete(first.id);
+	await t.change(first,null,"foe");
+	assert.match(t.warnings.pop(),/Bob deleted or changed a defence roll for b/);
+	game.user=t.gm;
+	assert.equal(t.button(rival),undefined,"the earlier competing roll does not resolve");
+	assert.ok(t.button(card),"the attack still asks the GM to defend");
+	const fresh=await t.defend(card,95,t.gm);
+	assert.equal(fresh.flags.maelstrom.exchange.replaces,first.id,"the GM's new roll names the one it replaces");
+	game.user=t.gm;
+	assert.ok(t.button(fresh));
+	assert.equal(t.button(card),undefined);
+});
+
+test("cards on screen are drawn again when a character changes hands",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	const reply=await t.defend(card,90,t.foe);
+	const plain={id:"plain"};
+	t.messages.set(plain.id,plain);
+	const drawn=[];
+	ui.chat={updateMessage:m=>drawn.push(m.id)};
+	document.querySelectorAll=()=>[card,reply,plain,{id:"gone"}].map(m=>({dataset:{messageId:m.id}}));
+	ownershipChanged(t.target,{name:"x"});
+	assert.deepEqual(drawn,[]);
+	// The defender's player loses the character: the attack must offer the GM a defence without a reload.
+	t.target.testUserPermission=()=>false;
+	ownershipChanged(t.target,{ownership:{foe:0}});
+	assert.deepEqual(drawn,[card.id,reply.id]);
+	game.user=t.gm;
+	assert.ok(t.button(card));
 });

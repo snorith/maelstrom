@@ -12,7 +12,7 @@
  * Software License: The MIT License (MIT)
  */
 
-import { correct, renderExchange, recordExchange, watchExchange, auditExchanges, ledgerChanged } from "./documents/combat.mjs";
+import { correct, renderExchange, recordExchange, watchExchange, auditExchanges, ledgerChanged, ownershipChanged } from "./documents/combat.mjs";
 import { manage } from "./apps/recovery.mjs";
 import { registerRoundTracking, seedRounds, notifyStatus } from "./recovery-service.mjs";
 import { openCombat } from "./apps/combat-desk.mjs";
@@ -67,6 +67,7 @@ Hooks.once("init", () => {
 	Hooks.on("updateItem", recordUpdated);
 	Hooks.on("deleteItem", recordDeleted);
 	Hooks.on("updateActor", actorItemsUpdated);
+	Hooks.on("updateActor", ownershipChanged);
 	Hooks.on("updateToken", tokenUpdated);
 	Hooks.on("createActor", (actor) => noteRecords(actor));
 	for (const type of ["Actor", "Token", "Scene"]) Hooks.on(`delete${type}`, (document) => forgetWitnessed(document.uuid));

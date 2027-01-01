@@ -222,8 +222,9 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 	// No first record says where the history began. Of the character's own records none can be
 	// read, so what the other histories give is a guess; with no record of its own it simply inherits.
 	try {
-		const { state } = readWoundJournal([...others.flatMap(({ items }) => items), ...inherited], scope, baseline, overrides);
-		return streams.has(scope) ? { state, uncertain: true } : { state };
+		const { state, parentScope } = readWoundJournal([...others.flatMap(({ items }) => items), ...inherited], scope, baseline, overrides);
+		// Nothing readable was inherited either: the history that is deleted leaves only the stored numbers.
+		return streams.has(scope) || (related.length && parentScope === null) ? { state, uncertain: true } : { state };
 	}
 	catch { return stored; }
 }
