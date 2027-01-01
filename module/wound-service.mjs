@@ -517,16 +517,16 @@ export function tokenUpdated(token, changes, _options, userId) {
 	if (wounds && isActiveGM() && !token.actorLink && token.actor) warnTamper("tamperUnknown", token.actor, userId);
 }
 
+// The injury notes beside them are ordinary text a player edits on the sheet.
+const WOUND_NUMBERS = ["system.wounds.wounds", "system.wounds.bloodloss"];
+/** Whether one of the written paths is this part, lies in it, or replaces something that holds it. */
+const touches = (written, part) => written.some((path) => `${part}.`.startsWith(`${path}.`) || path.startsWith(`${part}.`));
 /**
  * The paths an update writes. A part replaced or removed whole is one path, since it shows nothing of
  * what it held: an operator key (Foundry 13), an operator object (Foundry 14 hands the hook those in
  * place of the keys), or anything else that is not a plain object. Dotted keys are followed, each
  * segment with its own operator, as another client can send them.
  */
-// The injury notes beside them are ordinary text a player edits on the sheet.
-const WOUND_NUMBERS = ["system.wounds.wounds", "system.wounds.bloodloss"];
-/** Whether one of the written paths is this part, lies in it, or replaces something that holds it. */
-const touches = (written, part) => written.some((path) => `${part}.`.startsWith(`${path}.`) || path.startsWith(`${part}.`));
 function writtenPaths(changes, prefix = "") {
 	return Object.entries(changes ?? {}).flatMap(([key, value]) => {
 		const names = [];
