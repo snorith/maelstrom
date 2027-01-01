@@ -441,7 +441,7 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.deepEqual(warnings.map((text) => /put back as it was/.test(text)), [true], "one warning for the one deletion");
 	// Two requests, the second arriving while the first is being undone, in either order. The record that
 	// was already on its way back is there when the other is judged.
-	for (const order of [[follower, made], [made, follower]]) {
+	for (const [label, order] of [["newest", [follower, made]], ["oldest", [made, follower]]]) {
 		const create = pair.createEmbeddedDocuments;
 		let release;
 		const slow = new Promise((resolve) => { release = resolve; });
@@ -455,7 +455,7 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 		release();
 		await Promise.all([one, two]);
 		pair.createEmbeddedDocuments = create;
-		assert.equal(service.woundStatus(pair), "ready", `deleted ${order === 0 ? "newest" : "oldest"} first`);
+		assert.equal(service.woundStatus(pair), "ready", `deleted ${label} first`);
 		assert.equal(Array.from(pair.items).length, 2);
 		assert.equal(state(pair).wounds[0], 6);
 	}

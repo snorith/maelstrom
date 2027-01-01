@@ -327,3 +327,15 @@ forgotten mark makes a withdrawn card usable, and each mark is one card a player
 for the session. Found by the agent relaying that review: two requests, the second arriving while the first
 was being undone, reproduced the broken history of the first finding. Deleted records now wait per actor
 and are judged when the actor's queue reaches them, with each user named for their own deletion.
+
+Limits left by this round:
+- The marks for withdrawals that never reached storage are kept for the session without a bound. They
+  grow only while a GM's settings write keeps failing through handoffs.
+- Whether this window is the active GM is decided when a deletion is reported, not when it is judged. A
+  window that stops being the active GM in between still puts the record back; a second attempt by the
+  new active GM fails on the duplicate ID.
+- If putting one record back throws, the records after it in the same waiting list are not attempted, and
+  every user with a record in it is named in a "could not be put back" warning.
+- A GM reroll made under the earlier code names no defence (`replaces`) and has to be rolled again.
+- Cards are redrawn on an actor's ownership update only. A user's role change, or a base actor's
+  ownership seen through an unlinked token, may need a reload.

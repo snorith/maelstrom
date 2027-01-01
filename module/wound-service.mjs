@@ -442,7 +442,7 @@ function restoreDeleted(actor, waiting) {
 			const needed = kept.length && !reads(actor, after) && reads(actor, [...after, ...kept.map(({ item }) => source(item))]) ? kept : [];
 			const delta = actor.parent?.delta?.collections.items;
 			for (const { item, forged, userId } of [...genuine, ...needed]) {
-				results.set(userId, results.get(userId) ?? "tamperRestored");
+				if (!results.has(userId)) results.set(userId, "tamperRestored");
 				if (delta?.isTombstone(item.id)) { await discardCopies(actor, [item.id]); continue; }
 				// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
 				if (actor.items.has(item.id)) {

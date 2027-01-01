@@ -157,3 +157,4 @@ None of this has been run in a live world. Do the first two before anything else
 - From a player's console delete two wound records of their character in one call (`actor.deleteEmbeddedDocuments("Item", [id1, id2])`). Both must return and the history must stay readable.
 - Have a player and the GM both roll a defence for the same attack, then delete the player's as the player. The GM's earlier roll must not get **Resolve**; the attack must offer the GM **Defend**.
 - With an exchange on screen, take the defending character away from its player. The attack card must offer the GM **Defend** without a reload.
+- From a player's console delete the newest wound record, and the one before it in a second call straight after (no `await` between them). Both must return. Repeat with two players deleting one record each at the same moment: each is named in their own warning.
