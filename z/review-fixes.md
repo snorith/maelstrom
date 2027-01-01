@@ -320,3 +320,10 @@ Seven findings, all reproduced and fixed, each with a test that fails on the ear
   same way only if core reports it as an actor update; otherwise a reload is needed.
 - A copy with no record of its own and a wholly unreadable inherited history was repaired to its stored
   numbers without the warning that says so. The plan is now `uncertain` there too.
+
+Codex, on those fixes: the marks for withdrawals that never reached storage were unbounded, and a deletion
+batch named only its first user. A cap on the marks was tried and removed again in the next round: a
+forgotten mark makes a withdrawn card usable, and each mark is one card a player withdrew, so they are kept
+for the session. Found by the agent relaying that review: two requests, the second arriving while the first
+was being undone, reproduced the broken history of the first finding. Deleted records now wait per actor
+and are judged when the actor's queue reaches them, with each user named for their own deletion.

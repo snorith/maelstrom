@@ -439,6 +439,38 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(state(pair).wounds[0], 6);
 	assert.equal(Array.from(pair.items).length, 2);
 	assert.deepEqual(warnings.map((text) => /put back as it was/.test(text)), [true], "one warning for the one deletion");
+	// Two requests, the second arriving while the first is being undone, in either order. The record that
+	// was already on its way back is there when the other is judged.
+	for (const order of [[follower, made], [made, follower]]) {
+		const create = pair.createEmbeddedDocuments;
+		let release;
+		const slow = new Promise((resolve) => { release = resolve; });
+		pair.createEmbeddedDocuments = async (...args) => { await slow; return create(...args); };
+		const [first, second] = order.map((item) => pair.own.get(item.id));
+		pair.own.delete(first.id);
+		const one = service.recordDeleted(first, {}, "player");
+		await new Promise(setImmediate);
+		pair.own.delete(second.id);
+		const two = service.recordDeleted(second, {}, "player");
+		release();
+		await Promise.all([one, two]);
+		pair.createEmbeddedDocuments = create;
+		assert.equal(service.woundStatus(pair), "ready", `deleted ${order === 0 ? "newest" : "oldest"} first`);
+		assert.equal(Array.from(pair.items).length, 2);
+		assert.equal(state(pair).wounds[0], 6);
+	}
+	// Two users delete one record each at the same moment. Neither record is enough alone: they are still
+	// judged together, and each user is named for their own deletion.
+	users.set("second", { id: "second", name: "Second", active: true });
+	warnings.length = 0;
+	const [older, newer] = Array.from(pair.items);
+	pair.own.delete(older.id); pair.own.delete(newer.id);
+	await Promise.all([service.recordDeleted(older, {}, "player"), service.recordDeleted(newer, {}, "second")]);
+	assert.equal(service.woundStatus(pair), "ready");
+	assert.equal(Array.from(pair.items).length, 2);
+	assert.equal(warnings.length, 2);
+	assert.equal(warnings.filter((text) => /Second/.test(text)).length, 1);
+	users.delete("second");
 
 	// Anything a GM does is left alone, and an actor's other updates are not reported.
 	warnings.length = 0;

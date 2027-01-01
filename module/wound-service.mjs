@@ -402,57 +402,68 @@ export function recordUpdated(item, changes, _options, userId) {
 	warnTamper("tamperUnknown", item.parent, userId);
 }
 
-// Core removes every item of one deletion before it reports any of them, so the records deleted
-// together are judged together: each alone can look unneeded when the rest of the history is gone too.
-const deletions = new Map();
+/*
+ * Core removes every item of one deletion before it reports any of them, and a second deletion can
+ * arrive while the first is being undone. So the deleted records of an actor wait together, and are
+ * judged together when the actor's queue reaches them: each alone can look unneeded when the rest
+ * of the history is gone too.
+ */
+const deleted = new Map();
 /** A player deleted a record. Core hands over the deleted item, so it is put back as it was a moment ago. */
 export function recordDeleted(item, _options, userId) {
 	if (!onActor(item) || byGM(userId)) return;
-	// One request is one user's, and the warning names that user.
-	const actor = item.parent, request = `${actor.uuid} ${userId}`;
-	let batch = deletions.get(request);
-	if (!batch) {
-		batch = { items: [] };
-		deletions.set(request, batch);
-		// No commit reads the history between the deletion and the decision about it.
-		hold(actor, 1);
-		batch.done = Promise.resolve().then(() => {
-			deletions.delete(request);
-			return restoreDeleted(actor, userId, batch.items);
-		}).finally(() => hold(actor, -1));
+	const actor = item.parent;
+	// Whether a player made it is settled now: by the time it is judged its ID may hold another item.
+	const forged = witnessed.delete(witnessKey(actor, item.id));
+	if (!journalEntry(item) || !isActiveGM()) return;
+	let waiting = deleted.get(actor.uuid);
+	if (!waiting) {
+		deleted.set(actor.uuid, waiting = { records: [] });
+		waiting.done = restoreDeleted(actor, waiting);
 	}
-	// Whether a player made it is settled now: by the time the batch is judged its ID may hold another item.
-	batch.items.push({ item, forged: witnessed.delete(witnessKey(actor, item.id)) });
-	return batch.done;
+	waiting.records.push({ item, forged, userId });
+	return waiting.done;
 }
 
-function restoreDeleted(actor, userId, deleted) {
-	const key = (item) => witnessKey(actor, item.id), source = (item) => item._source ?? item.toObject();
-	const records = deleted.filter(({ item }) => journalEntry(item));
-	const genuine = records.filter(({ forged }) => !forged).map(({ item }) => item);
-	// A forgery removed by its own author stays removed. Those that were kept because valid records
-	// were built on them are put back like any other record: without them the rest cannot be read.
-	const after = [...sourcesOf(actor), ...genuine.map(source)], kept = records.filter(({ forged }) => forged).map(({ item }) => item);
-	const needed = kept.length && !reads(actor, after) && reads(actor, [...after, ...kept.map(source)]) ? kept : [];
-	const back = [...genuine, ...needed];
-	if (!back.length || !isActiveGM()) return;
-	return undoTamper(actor, userId, async () => {
-		const delta = actor.parent?.delta?.collections.items;
-		let result = "tamperRestored";
-		for (const item of back) {
-			if (delta?.isTombstone(item.id)) { await discardCopies(actor, [item.id]); continue; }
-			// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
-			if (actor.items.has(item.id)) {
-				if (!witnessed.has(key(item))) { result = "tamperKept"; continue; }
-				await removeItem(actor, item.id, repairing());
+function restoreDeleted(actor, waiting) {
+	const warn = (results) => { for (const [userId, result] of results) warnTamper(result, actor, userId); };
+	// No commit reads the history from the deletion until it has been dealt with.
+	hold(actor, 1);
+	return enqueue(actor, () => untilDisconnect(async () => {
+		// Deletions that arrive from here on wait for the next turn.
+		deleted.delete(actor.uuid);
+		const key = (item) => witnessKey(actor, item.id), source = (item) => item._source ?? item.toObject();
+		const results = new Map();
+		try {
+			const genuine = waiting.records.filter(({ forged }) => !forged), kept = waiting.records.filter(({ forged }) => forged);
+			// A forgery removed by its own author stays removed. Those that were kept because valid records
+			// were built on them are put back like any other record: without them the rest cannot be read.
+			const after = [...sourcesOf(actor), ...genuine.map(({ item }) => source(item))];
+			const needed = kept.length && !reads(actor, after) && reads(actor, [...after, ...kept.map(({ item }) => source(item))]) ? kept : [];
+			const delta = actor.parent?.delta?.collections.items;
+			for (const { item, forged, userId } of [...genuine, ...needed]) {
+				results.set(userId, results.get(userId) ?? "tamperRestored");
+				if (delta?.isTombstone(item.id)) { await discardCopies(actor, [item.id]); continue; }
+				// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
+				if (actor.items.has(item.id)) {
+					if (!witnessed.has(key(item))) { results.set(userId, "tamperKept"); continue; }
+					await removeItem(actor, item.id, repairing());
+				}
+				const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing(), keepId: true });
+				if (!made?.length) throw new Error("The record could not be put back.");
+				// It is still a record a player made.
+				if (forged) witnessed.add(key(item));
 			}
-			const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing(), keepId: true });
-			if (!made?.length) throw new Error("The record could not be put back.");
-			// It is still a record a player made.
-			if (needed.includes(item)) witnessed.add(key(item));
+		} catch (error) {
+			console.error("Maelstrom | Could not undo a wound record changed outside the wound controls", error);
+			for (const { userId } of waiting.records) results.set(userId, "tamperKept");
 		}
-		return result;
-	});
+		return results;
+	})).then(warn, (error) => {
+		// The connection was lost: nothing more is known than that the records are gone.
+		console.error("Maelstrom | Could not undo a wound record changed outside the wound controls", error);
+		warn(new Map(waiting.records.map(({ userId }) => [userId, "tamperKept"])));
+	}).finally(() => hold(actor, -1));
 }
 
 /** Items written through an update of their actor fire no item hook, so what changed is not known. */

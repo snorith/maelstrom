@@ -68,8 +68,7 @@ function dropCopy() {
 		if (!isWithdrawal(entry) || JSON.stringify(stored[id]) === JSON.stringify(entry)) continue;
 		unsent.set(id,{void:!!entry.void,defence:entry.defence?.warned ? entry.defence.id : undefined});
 	}
-	// Bounded like the record itself: only storage that keeps failing through many handoffs gets this far.
-	for (const id of Array.from(unsent.keys()).slice(0,-LEDGER_SIZE)) unsent.delete(id);
+	// Not trimmed: each mark is one card a player withdrew, and forgetting one would make that card usable again.
 	ledger = undefined;
 	ledgerTries = 0;
 }

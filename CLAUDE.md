@@ -84,7 +84,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
   A kept player-made record is recreated like any other when its author deletes it.
-  Records deleted in one request are judged together: core removes them all before it reports any.
+  Deleted records of an actor wait together and are judged in its queue, whatever request or
+  user they came from: core removes a whole batch before it reports any, and a second deletion
+  can arrive while the first is being undone.
   Core returns normally when a hook refuses a deletion, so each removal is checked:
   a stray item that cannot be cleared blocks the request (`recordBlocked`).
   Never persist an asynchronously computed wound snapshot back to Actor.system:
