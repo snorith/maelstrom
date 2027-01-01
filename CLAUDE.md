@@ -78,7 +78,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   A fixed embedded equipment-item ID claims each next actor-scoped revision.
   Core serialized duplicate-ID rejection arbitrates competing/late writers.
   Players own their characters, so the server lets them create, change and delete
-  these records (the item class refuses them only on the client that calls it). The active GM always warns, naming the user. It removes a record it
+  these records (the item class refuses them only on the client that calls it). The same holds
+  for the stored wound numbers and the repair epoch: a player's write of either on a character
+  with a history is reported from `updateActor` (a token's arrives there through its synthetic actor). The active GM always warns, naming the user. It removes a record it
   saw a player create (unless valid records were since built on it) and recreates
   a record at the moment a player deletes it, from the deleted document. A rewritten record is only reported. Never restore from a
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it

@@ -371,10 +371,18 @@ Codex on those fixes (NOT READY, both fixed): the narrowed token report missed t
 made under that ID was restored unjudged. The agent relaying it added two: a refused re-write of a
 biography was reported as stored (fixed), and a never-judged stray duplicate was put back although the
 history read without it (fixed: such a record is put back only when the history does not read without it).
-Not verified live: whether a token write made through the synthetic actor reaches `updateToken` at all.
+A token write made through the synthetic actor does not reach `updateToken`: both cores report it as
+`updateActorDelta` and `updateActor` (read in core's source by Codex and its relay, not run live).
 
 A second Codex pass (NOT READY, fixed): an operator inside a dotted key (`flags.-=maelstrom`) was not
 seen. Found by the agent relaying it: Foundry 14 hands the hook operator objects in place of operator
 keys, which were read as empty objects, so a deleted epoch or replaced items went unreported there.
 Anything that is not a plain object now ends a path. The kept mark's clearing on a GM's deletion has no
 test of its own: a player's new item under the ID clears it too.
+
+A third Codex pass (NOT READY, fixed): that route, which is older than this round, was not reported at
+all for the stored wound numbers and the repair epoch. A player's write of `system.wounds` or
+`flags.maelstrom.woundEpoch` on a character that holds wound records is now reported from the actor
+update, for world actors and synthetic ones alike. It is a warning only: the write itself stands, as with
+any record a player rewrites. Not verified: whether Foundry 14 can hand a hook an operator still in its
+serialized form (`__$OPERATOR$__`), which would not be recognised.

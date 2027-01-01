@@ -497,6 +497,18 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(spare.own.has(stray.id), false, "a stray duplicate is not put back into a history that reads without it");
 	assert.equal(service.woundStatus(spare), "ready");
 	class Operator {}
+	// The same numbers and the repair epoch written on the actor itself, as a changed client can: for an
+	// unlinked token that is its synthetic actor, which core reports as an actor update and not a token's.
+	warnings.length = 0;
+	for (const changes of [{ system: { biography: "x" } }, { name: "x" }, { flags: { maelstrom: { other: 1 } } }, { flags: { core: {} } }]) service.actorItemsUpdated(spare, changes, {}, "player");
+	service.actorItemsUpdated(makeActor("Actor.plain"), { system: { wounds: { wounds: [] } } }, {}, "player");
+	service.actorItemsUpdated(spare, { system: { wounds: { wounds: [] } } }, {}, "gm");
+	assert.equal(warnings.length, 0, "ordinary edits, a character with no history, and a GM are not reported");
+	for (const changes of [{ system: { wounds: { wounds: [] } } }, { system: { wounds: { bloodloss: 1 } } }, { flags: { maelstrom: { woundEpoch: "x" } } },
+		{ flags: { maelstrom: { woundEpoch: new Operator() } } }, { "flags.-=maelstrom": null }, { "==system": {} }]) {
+		service.actorItemsUpdated(spare, changes, {}, "player");
+		assert.match(warnings.pop() ?? "", /cannot be put back automatically/, JSON.stringify(changes));
+	}
 
 	// An unlinked token's other differences from its actor are written through the token too. Only
 	// items and the stored wound numbers are reported.

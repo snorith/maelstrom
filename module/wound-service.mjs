@@ -486,7 +486,15 @@ function restoreDeleted(actor, waiting) {
 
 /** Items written through an update of their actor fire no item hook, so what changed is not known. */
 export function actorItemsUpdated(actor, changes, _options, userId) {
-	if (!writesKey(changes, "items")) return;
+	if (!writesKey(changes, "items")) {
+		// The stored wound numbers and the repair epoch of a character with a history are written only by
+		// a GM's repair. The sheet and the actor class refuse them on the client that calls, no more than that.
+		// An unlinked token's are written through its synthetic actor, which is reported here too.
+		const written = writtenPaths(changes);
+		if (!byGM(userId) && isActiveGM() && ["system.wounds", `flags.${SYSTEM_ID}.woundEpoch`].some((part) => touches(written, part))
+			&& (hadRecords(actor) || Array.from(actor.items).some(journalEntry))) warnTamper("tamperUnknown", actor, userId);
+		return;
+	}
 	const held = hadRecords(actor);
 	if (byGM(userId)) {
 		forgetWitnessed(actor.uuid);
@@ -505,8 +513,7 @@ export function tokenUpdated(token, changes, _options, userId) {
 	if (byGM(userId)) return forgetWitnessed(token.uuid);
 	// A token's other differences from its actor (a biography, an attribute) are written this way too.
 	// Only the items, the stored wound numbers and the system's own flags (the repair epoch) bear on the history.
-	const wounds = written.some((path) => ["delta.items", "delta.system.wounds", "delta.flags.maelstrom"]
-		.some((part) => `${part}.`.startsWith(`${path}.`) || path.startsWith(`${part}.`)));
+	const wounds = ["delta.items", "delta.system.wounds", "delta.flags.maelstrom"].some((part) => touches(written, part));
 	if (wounds && isActiveGM() && !token.actorLink && token.actor) warnTamper("tamperUnknown", token.actor, userId);
 }
 
@@ -516,6 +523,8 @@ export function tokenUpdated(token, changes, _options, userId) {
  * place of the keys), or anything else that is not a plain object. Dotted keys are followed, each
  * segment with its own operator, as another client can send them.
  */
+/** Whether one of the written paths is this part, lies in it, or replaces something that holds it. */
+const touches = (written, part) => written.some((path) => `${part}.`.startsWith(`${path}.`) || path.startsWith(`${part}.`));
 function writtenPaths(changes, prefix = "") {
 	return Object.entries(changes ?? {}).flatMap(([key, value]) => {
 		const names = [];
