@@ -191,7 +191,11 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				// Someone may have saved again while the question was open: that text is kept too.
 				const now = this.actor.system.biography;
 				if (replace && now === saved) break;
-				const kept = now === saved ? crossed : replace || now === crossed ? now : `${crossed}<hr>${now}`;
+				// Use Mine discards the text that was asked about, but not one saved since, which this user has not seen.
+				let kept = replace ? (now === crossed ? "" : now) : now === saved || now === crossed ? crossed : `${crossed}<hr>${now}`;
+				// What Keep Both kept earlier in this save stays kept, unless the newer text already holds it.
+				const earlier = replace ? "" : (biography.before ?? "").replace(/<hr>$/, "");
+				if (earlier && !kept.includes(earlier)) kept = kept ? `${kept}<hr>${earlier}` : earlier;
 				merged.add(crossed).add(now);
 				// Nothing precedes this user's text when what was kept is empty.
 				biography.before = kept ? `${kept}<hr>` : "";

@@ -1,5 +1,7 @@
 {
   "MAELSTROM.wounds.coordinator.unsupportedActor": "Wounds cannot be changed on a character in a compendium. Import the character first.",
+  "MAELSTROM.wounds.coordinator.recordBlocked": "An item that is not a wound record holds the place of the next wound record and could not be removed, so the change is waiting. Delete that item, or disable the module that prevents its deletion, then retry.",
+  "MAELSTROM.combat.ledgerNotStored": "The record of combat cards could not be stored. Attacks and defences posted since then cannot be used by players or other GMs until it is. Check the console for the reason; it is tried again with the next card.",
   "MAELSTROM.wounds.coordinator.dependencyUnreadable": "The wound history of the character whose attack allowed this counterattack cannot be read, so the counterattack is waiting. Repair that history on the Combat Desk, then retry.",
   "MAELSTROM.wounds.coordinator.dependencyUndone": "The attack that allowed this counterattack has been undone, so the counterattack was not applied.",
   "MAELSTROM.wounds.coordinator.historyReset": "The GM repaired this character's wound history after you made this change, so it was not applied. Check the current wounds and make it again if it is still needed.",

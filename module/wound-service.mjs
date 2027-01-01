@@ -13,7 +13,7 @@ const inFlight = new Set();
 const retryTimers = new Map();
 const actorQueues = new Map();
 let connection = new AbortController();
-const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending", "dependencyUnreadable"]);
+const blockedCodes = new Set(["invalidActor", "invalidJournal", "invalidState", "requestIdReused", "permissionDenied", "legacyPending", "dependencyUnreadable", "recordBlocked"]);
 // Never applied and never retried: the request is finished with an explanation.
 const rejectedCodes = new Set(["invalidOperation", "invalidRequest", "historyReset", "dependencyUndone"]);
 const isCompendium = (uuid) => !!uuid?.startsWith("Compendium.");
@@ -97,8 +97,8 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 	function checkConnection() {
 		if (cancelled || signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("retryableWrite");
 	}
-	function untouched() {
-		if (suspect.has(actor.uuid)) throw codeError("retryableWrite");
+	function untouched(uuid = actor.uuid) {
+		if (suspect.has(uuid)) throw codeError("retryableWrite");
 	}
 	checkConnection();
 	const deadline = Promise.withResolvers();
@@ -128,16 +128,22 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 				return canEdit(actor, request.senderId, request.operation);
 			},
 			isCurrent: () => epochOf(actor) === epoch,
-			stands: () => {
+			stands: async () => {
 				checkConnection();
-				return dependencyStands(requires);
+				// The other character's history is not read while a record of it is being put back:
+				// shortened by a deletion it can read as valid, with the undo of the parent attack gone
+				// or the attack itself gone. Either answer would be wrong, so the request is tried again.
+				if (requires) untouched(requires.actor);
+				const standing = await dependencyStands(requires);
+				if (requires) untouched(requires.actor);
+				return standing;
 			},
 			clear: async (id) => {
 				checkConnection();
 				// Never an accident: it is a record stripped of its content, or an item placed to block changes.
 				console.warn(`Maelstrom | Removing item ${id} of "${actor.name}": it occupies the ID of the next wound record.`);
+				await removeItem(actor, id);
 				ui.notifications.warn(game.i18n.format("MAELSTROM.wounds.journal.strayCleared", { name: escapeHTML(actor.name) }), { permanent: true });
-				await actor.deleteEmbeddedDocuments("Item", [id]);
 			}
 		}, actor.uuid, request);
 		// An already dispatched create can still land. Retrying the original
@@ -147,6 +153,12 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 		clearTimeout(timer);
 		signal.removeEventListener("abort", cancel);
 	}
+}
+
+/** Core returns normally when a hook refuses a deletion: the item is then still there, and the request waits for a GM. */
+async function removeItem(actor, id, options) {
+	await actor.deleteEmbeddedDocuments("Item", [id], options);
+	if (actor.items.has(id)) throw codeError("recordBlocked");
 }
 
 // Serialize the entire read/propose/create loop locally. Deterministic
@@ -326,6 +338,15 @@ const byGM = (userId) => !!game.users.get(userId)?.isGM;
 const onActor = (item) => item.parent?.documentName === "Actor";
 // Core reports a replaced or deleted field under an operator key.
 const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => key.replace(/^(?:==|-=)/, "") === name);
+const sourcesOf = (actor, without = () => false) => Array.from(actor.items).filter((item) => !without(item)).map((item) => item._source ?? item);
+/** Whether these items make a readable history for the actor. */
+function reads(actor, sources) {
+	try {
+		readWoundJournal(sources, actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
+		return true;
+	} catch { return false; }
+}
+
 /**
  * Remove the item the player was seen to create, and only that one: by the time
  * this runs a GM's valid record may hold the same ID.
@@ -343,15 +364,8 @@ const removeForged = (item) => async () => {
 		const entry = journalEntry(other);
 		return entry?.scope === scope && entry.revision >= revision && witnessed.has(witnessKey(actor, other.id));
 	};
-	const reads = (without) => {
-		try {
-			readWoundJournal(Array.from(actor.items).filter((other) => !without(other)).map((other) => other._source ?? other),
-				actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
-			return true;
-		} catch { return false; }
-	};
-	if (reads(() => false) && !reads(fromHere)) return "tamperKept";
-	await actor.deleteEmbeddedDocuments("Item", [item.id], repairing());
+	if (reads(actor, sourcesOf(actor)) && !reads(actor, sourcesOf(actor, fromHere))) return "tamperKept";
+	await removeItem(actor, item.id, repairing());
 	return "tamperRemoved";
 };
 
@@ -380,20 +394,25 @@ export function recordUpdated(item, changes, _options, userId) {
 /** A player deleted a record. Core hands over the deleted item, so it is put back as it was a moment ago. */
 export function recordDeleted(item, _options, userId) {
 	if (!onActor(item) || byGM(userId)) return;
-	// A forgery removed by its own author stays removed.
-	if (witnessed.delete(witnessKey(item.parent, item.id)) || !journalEntry(item) || !isActiveGM()) return;
-	const actor = item.parent;
+	const actor = item.parent, key = witnessKey(actor, item.id), forged = witnessed.has(key), record = journalEntry(item);
+	// A forgery removed by its own author stays removed. One that was kept because valid records
+	// were built on it is put back like any other record: without it they cannot be read.
+	const needed = forged && !!record && !reads(actor, sourcesOf(actor)) && reads(actor, [...sourcesOf(actor), item._source ?? item.toObject()]);
+	if (forged && !needed) return void witnessed.delete(key);
+	if (!record || !isActiveGM()) return;
 	return undoTamper(actor, userId, async () => {
 		const delta = actor.parent?.delta?.collections.items;
 		if (delta?.isTombstone(item.id)) await discardCopies(actor, [item.id]);
 		else {
 			// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
 			if (actor.items.has(item.id)) {
-				if (!witnessed.has(witnessKey(actor, item.id))) return "tamperKept";
-				await actor.deleteEmbeddedDocuments("Item", [item.id], repairing());
+				if (!witnessed.has(key)) return "tamperKept";
+				await removeItem(actor, item.id, repairing());
 			}
 			const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing(), keepId: true });
 			if (!made?.length) throw new Error("The record could not be put back.");
+			// It is still a record a player made.
+			if (needed) witnessed.add(key);
 		}
 		return "tamperRestored";
 	});

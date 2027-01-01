@@ -202,18 +202,29 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 	const own = readable(scope);
 	if (own) return { state: own.head.state };
 	const others = [...streams.keys()].filter((key) => key !== scope).map(readable).filter(Boolean);
-	// The unreadable history may still name the stream it was copied from.
+	const stored = { state: canonical(baseline), uncertain: true };
+	// The unreadable history may still name the stream it was copied from: one of the
+	// character's own, or for a token its base actor's.
 	const parent = (streams.get(scope) ?? []).map(journalEntry).find((entry) => entry.revision === 1)?.parentScope;
 	const named = others.find(({ head }) => head.scope === parent);
 	if (named) return { state: named.head.state };
-	// A named stream that cannot be read leaves no way to tell which other history is the right one.
-	// Nor do records of the character's own of which none can be read: what remains is at best
-	// the numbers stored before its first record.
+	// It began from the stored numbers, and from no other history.
+	if (parent === null) return stored;
+	if (typeof parent === "string") {
+		// A named stream that cannot be read: any other history is someone else's, or an earlier
+		// ancestor's, and adopting it would store wounds that were never this character's.
+		const base = inherited.filter((item) => journalEntry(item).scope === parent);
+		if (!base.length) return stored;
+		try { return { state: readWoundJournal(base, scope, baseline, overrides).state }; }
+		catch { return stored; }
+	}
+	// No first record says where the history began. Of the character's own records none can be
+	// read, so what the other histories give is a guess; with no record of its own it simply inherits.
 	try {
 		const { state } = readWoundJournal([...others.flatMap(({ items }) => items), ...inherited], scope, baseline, overrides);
-		return parent || streams.has(scope) ? { state, uncertain: true } : { state };
+		return streams.has(scope) ? { state, uncertain: true } : { state };
 	}
-	catch { return { state: canonical(baseline), uncertain: true }; }
+	catch { return stored; }
 }
 
 /**

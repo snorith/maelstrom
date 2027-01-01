@@ -83,6 +83,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   a record at the moment a player deletes it, from the deleted document. A rewritten record is only reported. Never restore from a
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
+  A kept player-made record is recreated like any other when its author deletes it.
+  Core returns normally when a hook refuses a deletion, so each removal is checked:
+  a stray item that cannot be cleared blocks the request (`recordBlocked`).
   Never persist an asynchronously computed wound snapshot back to Actor.system:
   journal history is authoritative, projected by CharacterData.prepareDerivedData.
   First edit snapshots the old numeric baseline; unlinked tokens and imported clones
@@ -92,6 +95,8 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   actor's `woundEpoch` first, so requests made before the repair are rejected. Before
   that, a token's own copies and deletions of its base actor's records are discarded
   (never valid, and it writes no epoch when that alone mends the history).
+  A broken history whose first record names a parent that cannot be read, or none,
+  is repaired to the stored numbers: no other readable history is adopted.
   `inheritedHead` picks the stream a copy or token starts from. Streams of a token's
   former Represented Actor are ignored; anything ambiguous fails closed.
   No leases/release/recovery for journal operations. Reload/reconnect resumes pending
@@ -102,13 +107,17 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   attack entry point. `module/documents/combat.mjs` coordinates the exchange between
   actors and chat cards. A card's author can delete or alter it: never treat a card as
   proof. A counterattack depends on the parent attack's wound record, which the GM's
-  commit checks again (`requires`, kept out of the stored operation). The active GM
+  commit checks again (`requires`, kept out of the stored operation), and not while a
+  record of that history is being put back: the shortened history can read as valid. The active GM
   records each attack as posted, and the defence selected for it when that defence is
   posted, in the hidden `exchangeLedger` world setting, which players cannot write. An
   attack that stops matching its record is void; a recorded defence that stops matching
-  is withdrawn and rolled again only by a GM. No other card can take a recorded one's place.
+  is withdrawn and rolled again only by a GM. So is one that no longer qualifies (its
+  author lost the character, or a GM changed who sees it). No other card can take a recorded one's place.
   An attack with no record cannot be defended or resolved at all, and every client
-  compares the card with its record again whenever it is used. An evicted record is
+  compares the card with its record again whenever it is used, Correction included. The GM's
+  working copy of the record is kept until the stored setting is seen to match it; a refused
+  or failed write is tried again. An evicted record is
   kept as spent, and when spent records are forgotten the `exchangeFloor` setting keeps
   the server's creation time of the newest one: no older attack is learnt again. A lost
   record must never be worth anything to a player. The record is not private storage:

@@ -147,3 +147,7 @@ None of this has been run in a live world. Do the first two before anything else
 - Drag an attribute to the hotbar as a player. As GM, drag the same attribute: a new macro of the GM's own must be made.
 - Rename a weapon on its item sheet while it is drag-sorted on the character sheet. The typed text must stay. Open the notes editor, have another user change the item, close the editor: the notes are current.
 - Two owners save different biography text at the same moment. The second is asked; both answers work.
+- With a module that blocks world-setting writes (or from a hook returning false on `preUpdateSetting`), post an attack and a defence as players, then delete the defence. The GM is warned, the GM's client offers no player reroll, and an error says the record could not be stored. Remove the block and post another card: the record catches up.
+- As GM, whisper a recorded defence to yourself without changing the attack. The player must lose **Defend**, and the GM's own Defend roll must get **Resolve**. Repeat after taking the character away from the defender's player.
+- Resolve an attack, undo it, have the author change the roll, then try Correction: it must refuse.
+- Undo a parent attack, then delete that undo record from the player's console while resolving the counterattack. The counterattack must not be recorded.

@@ -32,12 +32,13 @@ const owner = (actor,user) => user?.isGM || (user && actor.testUserPermission(us
  * message, whispered or blind, to every client, and only the client hides it.
  * What a card held is dropped from the record once the card is withdrawn.
  */
-const LEDGER = "exchangeLedger", FLOOR = "exchangeFloor", LEDGER_SIZE = 300, SPENT_SIZE = 2000;
-let ledger, ledgerQueued = false, raised = 0;
+const LEDGER = "exchangeLedger", FLOOR = "exchangeFloor", LEDGER_SIZE = 300, SPENT_SIZE = 2000, LEDGER_WARN = 3, LEDGER_TRIES = 10;
+let ledger, ledgerQueued = false, raised = 0, ledgerTries = 0, ledgerTimer;
 // The server stamps this and ignores a client's value, so an author cannot move it.
 const createdAt = message => message?._stats?.createdTime ?? 0;
 // No attack created at or before this is learnt: older spent records have been forgotten.
-const floor = () => Math.max(raised,game.settings.get(SYSTEM_ID,FLOOR) ?? 0);
+const storedFloor = () => game.settings.get(SYSTEM_ID,FLOOR) ?? 0;
+const floor = () => Math.max(raised,storedFloor());
 // A withdrawn card's content is no longer compared with anything, so it is not kept.
 function lean(entry) {
 	const {print:_card,...attack} = entry, {print:_reply,...defence} = entry.defence ?? {};
@@ -61,20 +62,46 @@ function note(id, entry) {
 	ledger = Object.fromEntries(Object.entries(all).filter(([key]) => kept.has(key) || spent.has(key)).map(([key,value]) => [key,kept.has(key) ? value : 0]));
 	// A spent record that is forgotten leaves a boundary behind, so its card is still never learnt as new.
 	const forgotten = Math.max(0,...Object.keys(all).filter(key => !kept.has(key) && !spent.has(key)).map(key => createdAt(game.messages.get(key))));
-	if (forgotten > floor()) {
-		raised = forgotten;
-		Promise.resolve(game.settings.set(SYSTEM_ID,FLOOR,forgotten)).catch(error => console.error("Maelstrom | Could not record the oldest usable attack", error));
-	}
+	// Stored with the record below, before it.
+	raised = Math.max(raised,forgotten);
+	// A new card starts the attempts again, without repeating the warning.
+	if (ledgerTries >= LEDGER_TRIES) ledgerTries = LEDGER_WARN;
+	queueLedger();
+}
+function queueLedger() {
 	if (ledgerQueued) return;
 	ledgerQueued = true;
-	queueMicrotask(async () => {
-		ledgerQueued = false;
-		const value = ledger;
-		try { await game.settings.set(SYSTEM_ID,LEDGER,value); }
-		catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
-		// The working copy only covers a write that is still on its way.
-		if (ledger === value) ledger = undefined;
-	});
+	queueMicrotask(storeLedger);
+}
+// The stored value has been through JSON, which drops what the working copy holds as undefined.
+const isStored = value => JSON.stringify(game.settings.get(SYSTEM_ID,LEDGER) ?? {}) === JSON.stringify(value);
+/**
+ * Store the working copy, and keep it until the stored record is seen to match:
+ * core returns normally when a hook refuses a write, and a failed write throws.
+ * Until then this GM still acts on the working copy, so nothing it withdrew is offered
+ * again here. A failed write is tried again, and the GM is told when it keeps failing.
+ */
+async function storeLedger() {
+	ledgerQueued = false;
+	clearTimeout(ledgerTimer);
+	const value = ledger;
+	if (!value) return;
+	try {
+		if (raised > storedFloor()) await game.settings.set(SYSTEM_ID,FLOOR,raised);
+		await game.settings.set(SYSTEM_ID,LEDGER,value);
+	} catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
+	// A later change has queued its own write.
+	if (ledger !== value) return;
+	if (storedFloor() >= raised && isStored(value)) {
+		ledger = undefined;
+		ledgerTries = 0;
+		return;
+	}
+	// Another GM keeps the record now, from what is stored.
+	if (!isActiveGM()) return void (ledger = undefined);
+	if (++ledgerTries === LEDGER_WARN) ui.notifications.error(game.i18n.localize("MAELSTROM.combat.ledgerNotStored"),{permanent:true});
+	// It stops trying after a while, and starts again with the next card.
+	if (ledgerTries < LEDGER_TRIES) ledgerTimer = setTimeout(queueLedger,Math.min(30000,500 * 2 ** ledgerTries));
 }
 /**
  * An attack deleted, altered or posted again by a player cannot be defended or
@@ -86,11 +113,22 @@ function requireIntact(message) {
 	// The card is compared again here: this client may hold the altered card before the GM's withdrawal of it.
 	if (!entry || entry.void || !intact({id:message.id,print:entry.print})) throw new Error(game.i18n.localize("MAELSTROM.combat.staleAttack"));
 }
-/** Whether only a GM may roll this attack's defence: the selected one was deleted or changed. */
-function gmOnlyDefence(message) {
+/** Whether a card can be the defence against this attack. Every client answers alike: nothing here depends on who is looking. */
+function qualifies(reply, message, target) {
+	const def = card(reply);
+	return def?.stage === "defence" && def.parent === message.id && def.actor === target.uuid
+		&& def.edition === edition() && owner(target,reply.author)
+		&& message.blind === reply.blind && JSON.stringify(message.whisper) === JSON.stringify(reply.whisper);
+}
+/**
+ * Whether only a GM may roll this attack's defence: the selected one was deleted or changed,
+ * or no longer qualifies (its author lost the character, or a GM changed who can see it).
+ * No other player's card may take its place, so without this nobody could defend at all.
+ */
+function gmOnlyDefence(message, target) {
 	const recorded = records()[message.id]?.defence;
 	// Once withdrawn it stays withdrawn: putting the card back must not let a player choose between two rolls.
-	return !!recorded && (!!recorded.warned || !intact(recorded));
+	return !!recorded && (!!recorded.warned || !intact(recorded) || !qualifies(game.messages.get(recorded.id),message,target));
 }
 
 // Follow-ups inherit the exact recipients, even if the active GM list changes.
@@ -186,15 +224,13 @@ export async function attack(actor, item, counter = null) {
 // reply in chat order is eligible, even when both posted before broadcast.
 function selectedDefence(message,target) {
 	let selected;
-	const recorded = records()[message.id]?.defence, gmOnly = gmOnlyDefence(message);
+	const recorded = records()[message.id]?.defence, gmOnly = gmOnlyDefence(message,target);
 	for (const reply of game.messages.values()) {
 		const def = card(reply);
 		// A defence withdrawn after it was rolled is not rolled again by its player,
 		// and no other card takes the place of the one the GM recorded.
 		if (gmOnly ? !reply.author?.isGM : recorded && def?.replaces === undefined && reply.id !== recorded.id) continue;
-		if (def?.stage !== "defence" || def.parent !== message.id || def.actor !== target.uuid
-			|| def.edition !== edition() || !owner(target,reply.author) || !reply.isContentVisible
-			|| message.blind !== reply.blind || JSON.stringify(message.whisper) !== JSON.stringify(reply.whisper)) continue;
+		if (!qualifies(reply,message,target) || !reply.isContentVisible) continue;
 		// Only a GM can supersede the selected roll. A second replacement
 		// racing the first refers to the old ID and cannot win.
 		// The roll a GM replacement named may be the one that was withdrawn.
@@ -214,7 +250,7 @@ async function defend(message, stale) {
 	if (!target.isOwner || f.free) return;
 	requireIntact(message);
 	requireSelection(message,target,stale);
-	if ((stale || gmOnlyDefence(message)) && !game.user.isGM) return;
+	if ((stale || gmOnlyDefence(message,target)) && !game.user.isGM) return;
 	const data = await ask(stale ? game.i18n.format("MAELSTROM.combat.replaceDefenceFor", { name: target.name })
 		: game.i18n.format("MAELSTROM.combat.defendFor", { name: target.name }),select("weapon",game.i18n.localize("MAELSTROM.combat.weaponOrShield"),{"":game.i18n.localize("MAELSTROM.combat.noWeapon"),...choices(target)},"")
 		+ number("situation",game.i18n.localize("MAELSTROM.combat.defenceModifierIncludingAnySplit"),0,-1000,1000),game.i18n.localize("MAELSTROM.combat.rollDefence"));
@@ -223,6 +259,8 @@ async function defend(message, stale) {
 	const attr = item?.system.attributes.defence ?? "defence";
 	const reply = {stage:"defence",parent:message.id,weapon:item?.id ?? "",actor:target.uuid};
 	binding(message);
+	// The card may have been changed while the question was open.
+	requireIntact(message);
 	requireSelection(message,target,stale);
 	if (stale) {
 		if (!game.user.isGM || headFor(target).history.events.has("attack:"+message.id)) return;
@@ -365,9 +403,13 @@ export async function correct(actor,head,last) {
 	const message = game.messages.get(last.root);
 	const {source,target,f} = binding(message);
 	if (target.uuid !== actor.uuid) throw new Error(game.i18n.localize("MAELSTROM.combat.originalTargetUnavailable"));
-	// A corrected counterattack is recorded again, so its parent attack must still stand.
-	const standing = f.free ? () => requireParent(message,source) : undefined;
-	standing?.();
+	// The card is checked against its record as it is for the first result, before the question and
+	// before the write. A corrected counterattack is recorded again, so its parent attack must still stand.
+	const standing = () => {
+		requireIntact(message);
+		if (f.free) requireParent(message,source);
+	};
+	standing();
 	return applyHit(actor,head,message,{damage:0,bleed:0,stun:0},"",last.revision,standing,f.free ? parentOf(message,source) : undefined);
 }
 
@@ -406,7 +448,7 @@ export function renderExchange(message,html) {
 	try {
 		const {target} = binding(original);
 		requireIntact(original);
-		if (!target.isOwner || (!resolving && !game.user.isGM && gmOnlyDefence(original))) return;
+		if (!target.isOwner || (!resolving && !game.user.isGM && gmOnlyDefence(original,target))) return;
 		const first = selectedDefence(original,target);
 		if (!resolving && first) return;
 		if (f.stage === "defence" && first?.id !== message.id) return;

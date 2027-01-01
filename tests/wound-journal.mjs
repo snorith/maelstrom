@@ -179,6 +179,21 @@ test("repair follows the broken history's own ancestor, not the stream with the 
 	const lone = chain("Actor.lone", [4, 5]).slice(1);
 	const alone = planRepair(lone, [], "Actor.lone", baseline);
 	assert.deepEqual([alone.state, alone.uncertain], [{ ...baseline }, true]);
+	// The named parent is missing or unreadable, and one unrelated history can be read: it is not adopted.
+	c[0].flags.maelstrom.woundJournal.parentScope = "Actor.b";
+	const stranger = chain("Actor.z", [15]);
+	const adrift = planRepair([...stranger, ...c], [], "Actor.c", baseline);
+	assert.deepEqual([adrift.state, adrift.uncertain], [{ ...baseline }, true], "the stored numbers, not a stranger's wounds");
+	const unreadable = structuredClone(b); unreadable[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	assert.deepEqual(planRepair([...stranger, ...unreadable, ...c], [], "Actor.c", baseline).state, { ...baseline });
+	// A history that began from the stored numbers takes no other history either.
+	c[0].flags.maelstrom.woundJournal.parentScope = null;
+	assert.deepEqual(planRepair([...stranger, ...c], [], "Actor.c", baseline).state, { ...baseline });
+	// A token's first record names its base actor, whose records it does not own: that history is the named one.
+	const base = chain("Actor.b2", [2]), onToken = chain(token("t", "b2"), [4], base, from("Actor.b2"));
+	onToken[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const tokenPlan = planRepair(onToken, base, token("t", "b2"), baseline, from("Actor.b2"));
+	assert.deepEqual([tokenPlan.state.wounds[0], !!tokenPlan.uncertain], [2, false]);
 	// A parent that is itself partly unreadable gives its last readable state.
 	c[0].flags.maelstrom.woundJournal.parentScope = "Actor.b";
 	b[1].flags.maelstrom.woundJournal.state.wounds[0] = 50;

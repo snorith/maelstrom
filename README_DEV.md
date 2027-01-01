@@ -132,7 +132,8 @@ repair; the resulting gap fails closed and can be repaired again.
 Item `_preCreate` refuses journal records that the coordinator did not propose. A modified client can
 skip that check, so the active GM also removes a record its client saw a player create, unless the
 history reads with it and would not without it (valid records were built on it): then it only warns. If no GM is connected
-at the time, nothing removes it.
+at the time, nothing removes it. A record kept this way is put back if its author deletes it.
+Every removal is checked afterwards, because core returns normally when a module refuses a deletion.
 
 Direct numeric `actor.update()` is rejected once the actor has journal records.
 Unrelated document edits and injury notes still work normally. Imports/exports must

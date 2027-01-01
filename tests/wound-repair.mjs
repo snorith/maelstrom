@@ -408,6 +408,21 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(state(built).wounds[0], 6);
 	assert.match(warnings.pop(), /has been removed/);
 
+	// The player deletes the record that was kept because valid records follow it. Without it they
+	// cannot be read, so it is put back like any other record.
+	warnings.length = 0;
+	built.own.delete(base1.id);
+	assert.equal(service.woundStatus(built), "invalidJournal");
+	await service.recordDeleted(base1, {}, "player");
+	assert.equal(service.woundStatus(built), "ready");
+	assert.equal(state(built).wounds[0], 6);
+	assert.match(warnings.pop(), /put back as it was/);
+	// And it is still known as a record a player made: the rule for later forgeries is unchanged.
+	const fourth = built.add(record(built, 41));
+	await service.recordCreated(fourth, {}, "player");
+	assert.equal(Array.from(built.items).length, 2);
+	assert.match(warnings.pop(), /has been removed/);
+
 	// Anything a GM does is left alone, and an actor's other updates are not reported.
 	warnings.length = 0;
 	await service.actorItemsUpdated(actor, { name: "x" }, {}, "player");
@@ -416,7 +431,7 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(warnings.length, 0);
 });
 
-test("an item that is not a record cannot occupy the next revision and refuse every change", async () => {
+test("an item that is not a record cannot occupy the next revision and refuse every change", async (t) => {
 	const actor = makeActor("Actor.squat");
 	await service.submitWoundOperation(actor, set(2, 0));
 	const removed = [];
@@ -431,7 +446,31 @@ test("an item that is not a record cannot occupy the next revision and refuse ev
 	await service.submitWoundOperation(actor, set(4, 2));
 	assert.deepEqual(removed, [squatter.id]);
 	assert.equal(state(actor).wounds[0], 4);
+	assert.equal(warnings.filter((text) => /held the place/.test(text)).length, 1);
+	// A module refuses the deletion, and core returns normally. The request waits for a GM:
+	// it is not tried sixteen times with a warning each time, and nothing claims the item was removed.
+	const blocker = actor.add({ _id: revisionId(actor.uuid, 3), type: "equipment", name: "Rope" });
+	let attempts = 0;
+	actor.deleteEmbeddedDocuments = async () => { attempts++; };
+	warnings.length = 0;
+	await assert.rejects(service.submitWoundOperation(actor, set(6, 4)), { code: "recordBlocked" });
+	assert.equal(attempts, 1);
+	assert.deepEqual(warnings.filter((text) => /held the place/.test(text)), []);
+	assert.equal(service.woundStatus(actor), "blocked");
+	actor.own.delete(blocker.id);
+	await service.retryWoundOperation(actor);
+	assert.equal(state(actor).wounds[0], 6);
 	actor.deleteEmbeddedDocuments = remove;
+	// The same for a forged record whose removal is refused: it is not reported as removed.
+	await service.recordCreated(actor.add(record(actor, 40)), {}, "gm");
+	const forged = makeActor("Actor.refused");
+	await service.submitWoundOperation(forged, set(2, 0));
+	forged.deleteEmbeddedDocuments = async () => {};
+	warnings.length = 0;
+	t.mock.method(console, "error", () => {});
+	await service.recordCreated(forged.add(record(forged, 40)), {}, "player");
+	assert.equal(warnings.length, 1);
+	assert.match(warnings[0], /could not be put back/);
 });
 
 test("a token's deleted or changed copy of a base record is restored, by the hook or by repair", async () => {
@@ -499,4 +538,50 @@ test("token HUD edits of derived hit points are refused with an explanation", as
 	assert.equal(await actor.modifyTokenAttribute("hp", -5, true, true), actor);
 	assert.match(warnings.pop(), /wound controls/);
 	assert.equal(await actor.modifyTokenAttribute("age", 5, false, false), "core");
+});
+
+test("a counterattack waits while a record of its parent attack's history is being put back", async () => {
+	const head = (actor) => readWoundJournal(actor.items, actor.uuid, actor.system._source.wounds);
+	const encounter = (actor, event, extra = {}) => ({ type: "encounter", event, revision: head(actor).history.last?.revision ?? 0,
+		before: head(actor).state, after: head(actor).state, label: "x", ...extra });
+	const counter = (struck, parent) => service.submitWoundOperation(struck, encounter(struck, "attack:card2"),
+		{ requires: { actor: parent.uuid, event: "attack:card1", counter: "card2" } });
+	// Putting a record back takes a moment. The counterattack's commit arrives in that moment.
+	async function whileRestoring(parent, item, attempt) {
+		const create = parent.createEmbeddedDocuments;
+		let release;
+		const held = new Promise((resolve) => { release = resolve; });
+		parent.createEmbeddedDocuments = async (...args) => { await held; return create(...args); };
+		parent.own.delete(item.id);
+		const restoring = service.recordDeleted(item, {}, "player");
+		await attempt();
+		release();
+		await restoring;
+		parent.createEmbeddedDocuments = create;
+	}
+
+	// The parent attack was undone. Its owner deletes the undo: the shortened history reads as valid,
+	// and says the attack stands.
+	const undone = makeActor("Actor.undone"), first = makeActor("Actor.struck1");
+	await service.submitWoundOperation(undone, encounter(undone, "attack:card1", { counter: "card2" }));
+	const last = head(undone).history.last;
+	await service.submitWoundOperation(undone, { ...encounter(undone, `undo:${last.revision}`), revision: last.revision, after: last.before });
+	const undo = Array.from(undone.items).at(-1);
+	await whileRestoring(undone, undo, async () => {
+		await assert.rejects(counter(first, undone), { code: "retryableWrite" });
+		assert.equal(Array.from(first.items).length, 0, "nothing is committed against a history that is being put back");
+	});
+	warnings.length = 0;
+	await assert.rejects(service.retryWoundOperation(first), { code: "dependencyUndone" });
+	assert.equal(Array.from(first.items).length, 0);
+
+	// The other way round: the attack's own record is deleted, and a counterattack that is due
+	// must not be refused for good because of it.
+	const standing = makeActor("Actor.standing"), second = makeActor("Actor.struck2");
+	await service.submitWoundOperation(standing, encounter(standing, "attack:card1", { counter: "card2" }));
+	await whileRestoring(standing, Array.from(standing.items).at(-1), async () => {
+		await assert.rejects(counter(second, standing), { code: "retryableWrite" });
+	});
+	await service.retryWoundOperation(second);
+	assert.equal(head(second).history.events.has("attack:card2"), true);
 });

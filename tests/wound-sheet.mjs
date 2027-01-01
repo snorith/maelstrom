@@ -483,4 +483,36 @@ test("two biographies saved at the same moment are both kept, or the later write
 	await save("mine 3");
 	assert.equal(asked, 2);
 	assert.equal(updates.at(-1), "theirs 3<hr>late<hr>mine 3");
+	// Two more saves cross this one, one after the other. Keeping both twice keeps all of them.
+	const crossings = ["B", "C"];
+	sheet.actor.update = async ({ system }) => {
+		const other = crossings.shift();
+		if (other !== undefined) {
+			sheet.actor.system.biography = other;
+			Hooks.callAll("updateActor", sheet.actor, { system: { biography: other } }, {}, "other");
+		}
+		updates.push(system.biography); sheet.actor.system.biography = system.biography;
+	};
+	answer = null;
+	await save("mine 4"); await settle(); await settle();
+	assert.equal(asked, 4);
+	assert.deepEqual(updates.slice(-3), ["theirs 3<hr>late<hr>mine 4", "B<hr>theirs 3<hr>late<hr>mine 4", "C<hr>B<hr>theirs 3<hr>late<hr>mine 4"],
+		"the text kept at the first question is not dropped at the second");
+	// A later text that already holds what was kept is not joined to it a second time.
+	crossings.push("B2", "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late");
+	await save("mine 5"); await settle(); await settle();
+	assert.equal(updates.at(-1), "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late<hr>mine 5");
+	// The other owner's save lands last, and this user chooses their own text: only that is stored.
+	sheet.actor.update = async ({ system }) => {
+		updates.push(system.biography); sheet.actor.system.biography = system.biography;
+		const other = crossings.shift();
+		if (other !== undefined) {
+			sheet.actor.system.biography = other;
+			Hooks.callAll("updateActor", sheet.actor, { system: { biography: other } }, {}, "other");
+		}
+	};
+	crossings.push("theirs last");
+	answer = "mine";
+	await save("mine 6"); await settle();
+	assert.equal(sheet.actor.system.biography, "mine 6", "Use Mine does not keep the text it was asked about");
 });

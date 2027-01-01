@@ -227,21 +227,28 @@ function table() {
 	const gm={id:"gm",isGM:true,name:"GM",targets:[]},player={id:"player",name:"Ann"},foe={id:"foe",name:"Bob"};
 	const messages=new Map(),warnings=[],dialogs=[],dice=[];
 	let stored={},lowest=0;
+	// A write a hook refuses returns normally and stores nothing; a failed one throws.
+	const store={refused:false,failing:false,errors:[]};
 	// The stored histories, as the GM's commit reads them.
 	const reads=async actor=>({items:actor.items,baseline});
 	// The active GM's client sees every card as it is posted.
 	// Its record reaches the other clients through the world setting, a moment later.
-	const asGM=async fn=>{ const user=game.user; game.user=gm; try { fn(); } finally { game.user=user; } await new Promise(setImmediate); };
+	// The write of the record belongs to the GM's client as well, so it finishes before the user changes back.
+	const asGM=async fn=>{ const user=game.user; game.user=gm; try { fn(); await new Promise(setImmediate); } finally { game.user=user; } };
 	const users=new Map([gm,player,foe].map(u=>[u.id,u]));
 	users.activeGM=gm;
 	globalThis.game={i18n,messages,release:{generation:14},user:player,users,socket:{connected:true},
 		settings:{get:(_,key)=>({characterSheet:1,messageMode:"public",exchangeLedger:stored,exchangeFloor:lowest})[key],
-			set:async(_,key,value)=>{ key==="exchangeLedger" ? stored=value : lowest=value; }}};
+			set:async(_,key,value)=>{
+				if (store.failing) throw new Error("The write failed.");
+				if (store.refused) return;
+				key==="exchangeLedger" ? stored=JSON.parse(JSON.stringify(value)) : lowest=value;
+			}}};
 	globalThis.foundry={utils:{escapeHTML:String},applications:{api:{DialogV2:{wait:()=>{
 		assert.ok(dialogs.length,"unexpected prompt");
 		return dialogs.shift();
 	}}}}};
-	globalThis.ui={notifications:{warn:m=>warnings.push(m)}};
+	globalThis.ui={notifications:{warn:m=>warnings.push(m),error:m=>store.errors.push(m)}};
 	globalThis.document={createElement:()=>({addEventListener(_,fn){this.click=fn;}})};
 	globalThis.ChatMessage={getSpeaker:()=>({alias:"x"})};
 	globalThis.Roll=class {
@@ -284,7 +291,7 @@ function table() {
 		actor.items.push(nextWoundRevision(head,{id:"withdrawn-undo-"+actor.id+actor.items.length,senderId:"gm",operation:{type:"encounter",
 			event:"undo:"+last.revision,revision:last.revision,before:head.state,after:last.before,label:"Undo"}}));
 	};
-	return {gm,player,foe,messages,warnings,dialogs,dice,source,target,button,undo,asGM,reads,baseline,
+	return {gm,player,foe,messages,warnings,dialogs,dice,source,target,button,undo,asGM,reads,baseline,store,
 		change:(m,changes,userId)=>asGM(()=>watchExchange(m,changes,userId)),
 		defend:async(card,die,user)=>{
 			game.user=user; dice.push(die); dialogs.push({weapon:"",situation:"0"});
@@ -621,4 +628,101 @@ test("a card is drawn again on every client when its record changes, also by a G
 	assert.equal(drawn.length,2,"the card is drawn again once the GM's edit is recorded");
 	game.user=t.foe;
 	assert.ok(t.button(struck));
+});
+
+test("a record that could not be stored is kept and stored later, so a withdrawn defence is not offered again",async t0 => {
+	for (const mode of ["refused","failing"]) {
+		const t=table();
+		t0.mock.method(console,"error",()=>{});
+		t.dice.push(40);
+		const card=await t.attack();
+		t.store[mode]=true;
+		const bad=await t.defend(card,90,t.foe);
+		assert.equal(game.settings.get(null,"exchangeLedger")[card.id].defence,undefined,mode+": the defence did not reach storage");
+		t.messages.delete(bad.id);
+		await t.change(bad,null,"foe");
+		assert.match(t.warnings.pop(),/Bob deleted or changed a defence roll for b/,mode);
+		game.user=t.foe;
+		assert.equal(t.button(card),undefined,mode+": no second roll for the player");
+		// The next card stores everything that was waiting.
+		t.store[mode]=false;
+		t.dice.push(50);
+		await t.attack();
+		const kept=game.settings.get(null,"exchangeLedger")[card.id];
+		assert.deepEqual(kept.defence,{id:bad.id,warned:true},mode);
+		game.user=t.foe;
+		assert.equal(t.button(card),undefined,mode);
+	}
+});
+
+test("the GM is told when the record keeps failing to store, and it is tried again",async t0 => {
+	const t=table();
+	t0.mock.method(console,"error",()=>{});
+	t0.mock.timers.enable({apis:["setTimeout"]});
+	t.store.failing=true;
+	t.dice.push(40);
+	const card=await t.attack();
+	// The retries run on the GM's client.
+	game.user=t.gm;
+	for (let tries=0; tries<4; tries++) {
+		t0.mock.timers.tick(30000);
+		for (let turn=0; turn<5; turn++) await Promise.resolve();
+	}
+	assert.equal(t.store.errors.length,1,"one warning, not one for every attempt");
+	assert.match(t.store.errors[0],/could not be stored/);
+	t.store.failing=false;
+	t0.mock.timers.tick(30000);
+	for (let turn=0; turn<5; turn++) await Promise.resolve();
+	assert.ok(game.settings.get(null,"exchangeLedger")[card.id],"stored once the write works again");
+	t0.mock.timers.reset();
+});
+
+test("a recorded defence that no longer qualifies is replaced by a GM, and by nobody else",async () => {
+	const cases={
+		// A GM hides the defence but not the attack. The GM's edit becomes the record, so the card is intact.
+		concealed:async(t,good)=>{ good.whisper=["gm"]; await t.change(good,{whisper:["gm"]},"gm"); },
+		// The defender's player no longer owns the character.
+		disowned:async t=>{ t.target.testUserPermission=()=>false; }
+	};
+	for (const [name,change] of Object.entries(cases)) {
+		const t=table();
+		t.dice.push(40);
+		const card=await t.attack();
+		const good=await t.defend(card,90,t.foe);
+		await change(t,good);
+		assert.equal(t.warnings.length,0,name);
+		game.user=t.gm;
+		assert.equal(t.button(good),undefined,name+": the old defence cannot be resolved");
+		if (name==="concealed") {
+			game.user=t.foe;
+			assert.equal(t.button(card),undefined,name+": the player is not offered a roll that could never count");
+		}
+		const fresh=await t.defend(card,95,t.gm);
+		assert.equal(fresh.author,t.gm,name);
+		game.user=t.gm;
+		assert.ok(t.button(fresh),name+": the GM's roll resolves");
+		assert.equal(t.button(card),undefined,name+": and the attack is defended");
+	}
+});
+
+test("a correction is refused for an attack that no longer matches its record",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	const reply=await t.defend(card,90,t.foe);
+	game.user=t.gm;
+	t.dice.push(12);
+	t.dialogs.push({},{formula:"3d6",armour:"2"},{damage:"10",bleed:"0",stun:"0"});
+	await t.button(reply).click();
+	assert.equal(t.target.head().state.wounds[0],10);
+	t.undo(t.target);
+	// The author rewrites the attack after seeing the result.
+	card.rolls=[{total:1,formula:"1d100"}];
+	await t.change(card,{rolls:[]},"player");
+	assert.match(t.warnings.pop(),/Ann changed an attack card against b/);
+	game.user=t.gm;
+	const head=t.target.head();
+	await assert.rejects(correct(t.target,head,head.history.last),/Make a fresh attack/);
+	assert.equal(t.dialogs.length,0);
+	assert.equal(t.target.head().state.wounds[0],0);
 });

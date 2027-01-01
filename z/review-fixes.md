@@ -221,3 +221,41 @@ button; keeping both biographies when the other was cleared added an empty secti
 New limits: a player-made record that valid records were built on stays and is built on further; an
 unreadable parent history holds a counterattack until a GM repairs it; the check after restoring a token's
 copies has not been run against live core.
+
+### Third outside review (1 January 2027)
+
+Eight findings, all reproduced and fixed, each with a test that fails on the earlier code.
+- The GM's working copy of the card record was dropped even when the write failed or a hook refused it.
+  It is now kept until the stored setting is seen to match, the write is tried again (ten times, then with
+  the next card), and the GM is told after the third failure. `exchangeFloor` is stored the same way.
+- A counterattack's parent history was read while a deleted record of it was being put back. The shortened
+  history reads as valid: with the undo gone the attack "stands", with the attack gone it was "undone" for
+  good. The commit now waits (`retryableWrite`) while that character has a record being restored.
+- Repair adopted an unrelated readable history when the broken history's named parent could not be read.
+  It now takes the stored numbers, as it does when the first record says the history began from them.
+  A token's named parent is looked for among its base actor's records too, and is then not "uncertain".
+- A recorded defence that stopped qualifying (its author lost the character, or a GM changed who sees it)
+  left the attack with no usable defence. It is now the GM's to roll again, like a withdrawn one.
+- Correction did not compare the attack with its record. It does, before the question and before the write;
+  so does Defend after its question.
+- A second Keep Both in one biography save dropped the text kept by the first. Kept texts accumulate,
+  unless the newer text already contains them. Use Mine no longer keeps the text it was asked about when
+  the other owner's save landed last.
+- A player-made record that was kept because valid records follow it was not put back when its author
+  deleted it. It is now recreated from the deleted document, and is still known as player-made.
+- The stray-item warning was shown before the deletion, which was never checked. The removal is verified,
+  the warning follows it, and a refused removal blocks the request (`recordBlocked`). The removal of a
+  forged record is verified the same way.
+
+Limits left:
+- While the record cannot be stored, players and other GMs work from the stored one. A defence withdrawn
+  in that time can still show Defend on a player's client; the active GM's client refuses the second roll,
+  and a second GM resolving meanwhile is not covered.
+- A recorded defence that qualifies again (ownership returned) is the defence again, over a GM's replacement
+  made meanwhile, unless the exchange was already resolved.
+- Correction now needs the attack's record: an attack made before this version, evicted from the record
+  (300 live attacks later) or whose card a GM deleted cannot be corrected. Edit the wounds directly.
+- When a broken history has no legible first record, repair still follows the one remaining history and
+  says the numbers are "stored wound numbers", which is then inexact. Unchanged from before.
+- A record deleted by a player is noticed only when the deletion reaches the GM: a commit that read storage
+  in the moment before still sees the shortened history.
