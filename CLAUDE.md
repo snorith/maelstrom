@@ -86,8 +86,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
   A kept player-made record is recreated like any other when its author deletes it. That it
-  was kept is remembered (`keptForged`); one never judged is needed when a record that is not a
-  player's follows it. Neither test reads the whole history, which unrelated damage would fail.
+  was kept is remembered (`keptForged`); one never judged is put back when the history does not
+  read without it and a record that is not a player's follows it. A kept one does not depend on
+  the whole history reading, which unrelated damage would fail.
   Deleted records of an actor wait together and are judged in its queue, whatever request or
   user they came from: core removes a whole batch before it reports any, and a second deletion
   can arrive while the first is being undone.

@@ -504,6 +504,9 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 		{ system: { wounds: { injuries: "a note" } } }, { "system.wounds.longterm": "x" }, { system: { wounds: {} } }]) service.actorItemsUpdated(spare, changes, {}, "player");
 	service.actorItemsUpdated(makeActor("Actor.plain"), { system: { wounds: { wounds: [] } } }, {}, "player");
 	service.actorItemsUpdated(spare, { system: { wounds: { wounds: [] } } }, {}, "gm");
+	// The epoch is no player's to write on any character, one repaired to its stored numbers included.
+	service.actorItemsUpdated(makeActor("Actor.repaired"), { flags: { maelstrom: { woundEpoch: "x" } } }, {}, "player");
+	assert.match(warnings.pop() ?? "", /cannot be put back automatically/);
 	assert.equal(warnings.length, 0, "ordinary edits, a character with no history, and a GM are not reported");
 	for (const changes of [{ system: { wounds: { wounds: [] } } }, { system: { wounds: { bloodloss: 1 } } }, { flags: { maelstrom: { woundEpoch: "x" } } },
 		{ flags: { maelstrom: { woundEpoch: new Operator() } } }, { "flags.-=maelstrom": null }, { "==system": {} }]) {

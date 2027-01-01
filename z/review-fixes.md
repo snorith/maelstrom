@@ -348,7 +348,8 @@ Ten findings, all real.
   Such a text is no longer asked about, but the save is written again, at most five times.
 - A kept player-made record was put back on deletion only if the whole history then read. With another
   record damaged it was dropped for good. The decision to keep it is now remembered; a record no GM was
-  active to judge is put back when a record that is not a player's follows it in its history.
+  active to judge is put back when the history does not read without it and a record that is not a
+  player's follows it in its history.
 - A deleted attack known only by a withdrawal mark (no copy of the card) threw while the warning was
   built. The deleted card is used for the warning.
 - Any write of an unlinked token's delta was reported as a change to the wound history. Only a delta

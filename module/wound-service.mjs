@@ -450,12 +450,14 @@ function restoreDeleted(actor, waiting) {
 			// A forgery removed by its own author stays removed. Those that valid records were built on
 			// are put back like any other record: without them the rest cannot be read. That was settled
 			// when the record was kept. One never judged (no GM was active when it appeared) is needed
-			// when a record that is not a player's follows it in its history. Neither test reads the
-			// whole history, which another damaged record would fail whatever is put back.
-			const after = [...sourcesOf(actor, (other) => witnessed.has(key(other))), ...genuine.map(({ item }) => source(item))].map((data) => data.flags?.maelstrom?.woundJournal);
+			// when a record that is not a player's follows it in its history. Neither of those tests
+			// reads the whole history, which another damaged record would fail whatever is put back.
+			const restored = genuine.map(({ item }) => source(item));
+			const after = [...sourcesOf(actor, (other) => witnessed.has(key(other))), ...restored].map(journalEntry);
 			const followed = ({ scope, revision }) => after.some((entry) => entry && (entry.scope === scope ? entry.revision > revision : entry.parentScope === scope));
 			// Nor is one needed when the history reads without it: a stray duplicate stays deleted.
-			const readable = forgeries.some(({ kept }) => !kept) && reads(actor, [...sourcesOf(actor), ...genuine.map(({ item }) => source(item))]);
+			// A history that does not read decides nothing here, and leaves it to the test above.
+			const readable = forgeries.some(({ kept }) => !kept) && reads(actor, [...sourcesOf(actor), ...restored]);
 			const needed = forgeries.filter(({ item, kept }) => kept || !readable && followed(journalEntry(item)));
 			const delta = actor.parent?.delta?.collections.items;
 			for (const { item, forged, kept, userId } of [...genuine, ...needed]) {
@@ -484,15 +486,21 @@ function restoreDeleted(actor, waiting) {
 	}).finally(() => hold(actor, -1));
 }
 
-/** Items written through an update of their actor fire no item hook, so what changed is not known. */
+// The injury notes beside them are ordinary text a player edits on the sheet.
+const WOUND_NUMBERS = ["system.wounds.wounds", "system.wounds.bloodloss"];
+/**
+ * An update of an actor that bears on its wound history. Items written this way fire no item hook, so
+ * what changed is not known. The stored wound numbers and the repair epoch are reported as well.
+ */
 export function actorItemsUpdated(actor, changes, _options, userId) {
 	if (!writesKey(changes, "items")) {
-		// The stored wound numbers and the repair epoch of a character with a history are written only by
-		// a GM's repair. The sheet and the actor class refuse them on the client that calls, no more than that.
+		if (byGM(userId) || !isActiveGM()) return;
+		// The epoch is written only by a GM's repair, and the stored numbers of a character with a history
+		// likewise: the sheet and the actor class refuse them on the client that calls, no more than that.
 		// An unlinked token's are written through its synthetic actor, which is reported here too.
 		const written = writtenPaths(changes);
-		if (!byGM(userId) && isActiveGM() && [...WOUND_NUMBERS, `flags.${SYSTEM_ID}.woundEpoch`].some((part) => touches(written, part))
-			&& (hadRecords(actor) || Array.from(actor.items).some(journalEntry))) warnTamper("tamperUnknown", actor, userId);
+		const numbers = WOUND_NUMBERS.some((part) => touches(written, part)) && (hadRecords(actor) || Array.from(actor.items).some(journalEntry));
+		if (numbers || touches(written, `flags.${SYSTEM_ID}.woundEpoch`)) warnTamper("tamperUnknown", actor, userId);
 		return;
 	}
 	const held = hadRecords(actor);
@@ -513,12 +521,10 @@ export function tokenUpdated(token, changes, _options, userId) {
 	if (byGM(userId)) return forgetWitnessed(token.uuid);
 	// A token's other differences from its actor (a biography, an attribute) are written this way too.
 	// Only the items, the stored wound numbers and the system's own flags (the repair epoch) bear on the history.
-	const wounds = ["delta.items", ...WOUND_NUMBERS.map((part) => `delta.${part}`), "delta.flags.maelstrom"].some((part) => touches(written, part));
+	const wounds = ["delta.items", ...WOUND_NUMBERS.map((part) => `delta.${part}`), `delta.flags.${SYSTEM_ID}`].some((part) => touches(written, part));
 	if (wounds && isActiveGM() && !token.actorLink && token.actor) warnTamper("tamperUnknown", token.actor, userId);
 }
 
-// The injury notes beside them are ordinary text a player edits on the sheet.
-const WOUND_NUMBERS = ["system.wounds.wounds", "system.wounds.bloodloss"];
 /** Whether one of the written paths is this part, lies in it, or replaces something that holds it. */
 const touches = (written, part) => written.some((path) => `${part}.`.startsWith(`${path}.`) || path.startsWith(`${part}.`));
 /**
