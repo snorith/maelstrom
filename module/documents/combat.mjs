@@ -81,6 +81,10 @@ const intact = recorded => { const message = game.messages.get(recorded.id); ret
 function note(id, entry) {
 	const all = {...records()};
 	all[id] = entry && lean(entry);
+	settle(all);
+}
+/** Trim the record to its sizes and queue its write. */
+function settle(all) {
 	// Withdrawn cards are counted apart, so that posting many cards cannot push one out.
 	const keep = flag => Object.keys(all).filter(key => all[key] && !!(all[key].void || all[key].defence?.warned) === flag).slice(-LEDGER_SIZE);
 	const kept = new Set([...keep(true),...keep(false)]);
@@ -581,12 +585,14 @@ export function auditExchanges() {
 			count++;
 		}
 	}
-	// Only recent cards: an old attack that was dropped is not learnt again. The older ones are put
-	// behind the boundary, or an update of one would later be taken for a card that became usable.
+	// Only recent cards: an old attack that was dropped is not learnt again. The older ones are
+	// recorded as spent, by ID, or an update of one would later be taken for a card that became usable.
+	// They go in ahead of the rest, so that when there are too many the oldest are the ones forgotten.
 	const attacks = Array.from(game.messages.values()).filter(message => stageOf(message) === "attack");
-	raised = Math.max(raised,...attacks.slice(0,-LEDGER_SIZE).map(createdAt));
+	const known = records();
+	const old = attacks.slice(0,-LEDGER_SIZE).filter(message => known[message.id] === undefined).map(message => [message.id,0]);
+	if (old.length) settle({...Object.fromEntries(old),...known});
 	attacks.slice(-LEDGER_SIZE).forEach(message => learnAttack(message));
-	queueLedger();
 	if (count) ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn.offline",{count}),{permanent:true});
 }
 

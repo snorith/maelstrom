@@ -123,8 +123,9 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   reached storage, and stores them when it is active again. An evicted record is
   kept as spent, and when spent records are forgotten the `exchangeFloor` setting keeps
   the server's creation time of the newest one: no older attack is learnt again. The audit
-  moves it past the attacks it does not read, and only a card seen as it is posted is learnt
-  without a creation time. A lost
+  records the attacks it does not read as spent, by ID (a boundary in time can be tied, and
+  Foundry 14 fills in a missing creation time on update). Only a card seen as it is posted is
+  learnt without a creation time. A lost
   record must never be worth anything to a player. The record is not private storage:
   the server sends every chat message to every client, whispered or not, and Foundry
   has no world storage that players cannot read. `module/ability-rolls.mjs` adapts Foundry visibility modes,

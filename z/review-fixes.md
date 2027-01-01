@@ -261,8 +261,12 @@ Two further outside findings, both fixed with tests:
   would only put back the token's copies of its actor's records. The plan is now made as it will be after
   that step, and the prompt says what is put back (`repairCopies`).
 - The audit reads the last 300 attacks. Older ones had no record and no boundary, so a later update of one
-  made it a new attack. The audit now moves `exchangeFloor` past them, and a card with no server creation
-  time is learnt only as it is posted.
+  made it a new attack. The audit now records them as spent, by ID, ahead of the other spent records so
+  that the oldest are the first forgotten; a card with no server creation time is learnt only as it is
+  posted. A first version moved `exchangeFloor` past them instead: Codex found that an attack waiting for
+  a GM in the same millisecond was then never learnt, and that Foundry 14 gives an old card a creation
+  time when it is updated. With more than 2,300 attack cards the oldest are still covered only by the
+  boundary in time.
 
 Limits left:
 - A setting write already on its way when another GM becomes the active one can land after that GM's

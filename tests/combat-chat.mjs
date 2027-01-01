@@ -783,8 +783,8 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	// A world with more attack cards than the audit reads: an upgrade, or a long time with no GM connected.
 	t.gm.away=false;
 	await t.asGM(auditExchanges);
-	assert.equal(game.settings.get(null,"exchangeLedger")[old.id],undefined);
-	assert.ok(game.settings.get(null,"exchangeFloor") >= old._stats.createdTime,"the boundary is stored even when no record changed");
+	assert.equal(game.settings.get(null,"exchangeLedger")[old.id],0,"recorded as spent, by ID");
+	assert.ok(game.settings.get(null,"exchangeFloor") < old._stats.createdTime,"no boundary in time is needed, which a tie or a filled-in time could get past");
 	await t.change(old,{flags:{other:{x:1}}},"player");
 	game.user=t.foe;
 	assert.equal(t.button(old),undefined,"an old attack does not become usable by being edited");
@@ -800,4 +800,22 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	await bare.change(unstamped,{flags:{other:{x:1}}},"player");
 	game.user=bare.foe;
 	assert.equal(bare.button(unstamped),undefined);
+	// An attack waiting for a GM that shares its millisecond with an old one is still learnt,
+	// and Foundry 14 giving an old card a creation time when it is updated does not bring it back.
+	const tie=table();
+	tie.gm.away=true;
+	tie.dice.push(40);
+	const oldest=await tie.attack();
+	delete oldest._stats;
+	for (let i=0;i<300;i++) { tie.dice.push(50); await tie.attack(); }
+	const all=Array.from(tie.messages.values());
+	all.at(-1)._stats.createdTime=all.at(1)._stats.createdTime=all.at(-2)._stats.createdTime;
+	tie.gm.away=false;
+	await tie.asGM(auditExchanges);
+	game.user=tie.foe;
+	assert.ok(tie.button(all.at(-1)),"a tie in time costs a waiting attack nothing");
+	oldest._stats={createdTime:Date.now()};
+	await tie.change(oldest,{flags:{other:{x:1}}},"player");
+	game.user=tie.foe;
+	assert.equal(tie.button(oldest),undefined);
 });
