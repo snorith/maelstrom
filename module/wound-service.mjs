@@ -408,15 +408,16 @@ const deletions = new Map();
 /** A player deleted a record. Core hands over the deleted item, so it is put back as it was a moment ago. */
 export function recordDeleted(item, _options, userId) {
 	if (!onActor(item) || byGM(userId)) return;
-	const actor = item.parent;
-	let batch = deletions.get(actor.uuid);
+	// One request is one user's, and the warning names that user.
+	const actor = item.parent, request = `${actor.uuid} ${userId}`;
+	let batch = deletions.get(request);
 	if (!batch) {
 		batch = { items: [] };
-		deletions.set(actor.uuid, batch);
+		deletions.set(request, batch);
 		// No commit reads the history between the deletion and the decision about it.
 		hold(actor, 1);
 		batch.done = Promise.resolve().then(() => {
-			deletions.delete(actor.uuid);
+			deletions.delete(request);
 			return restoreDeleted(actor, userId, batch.items);
 		}).finally(() => hold(actor, -1));
 	}
