@@ -275,7 +275,7 @@ Two further outside findings, both fixed with tests:
 
 Limits left:
 - The record is bounded, so it can be flooded. An attack posted while no GM is connected is not learnt if
-  more than 300 attack cards are created after it before a GM returns; it has to be made again. Nothing is
+  300 or more attack cards are created at or after its own creation time before a GM returns; it has to be made again. Nothing is
   gained by the flood, and the cards that did it are in the log under their author's name.
 - On overflow of the spent records an attack waiting for a GM is refused if it shares its millisecond with
   the newest card forgotten, which is at least 2,000 attack cards older.
