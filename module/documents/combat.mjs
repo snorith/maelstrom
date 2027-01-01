@@ -44,7 +44,34 @@ function lean(entry) {
 	const {print:_card,...attack} = entry, {print:_reply,...defence} = entry.defence ?? {};
 	return {...(entry.void ? attack : entry),...(entry.defence?.warned && {defence})};
 }
-const records = () => ledger ?? game.settings.get(SYSTEM_ID,LEDGER) ?? {};
+const storedRecords = () => game.settings.get(SYSTEM_ID,LEDGER) ?? {};
+/*
+ * Withdrawals this window made that never reached storage. When another GM becomes the active one
+ * the working copy is dropped, because it is older than what that GM stores. These marks are kept:
+ * a card withdrawn here must not become usable here again because the record of it was lost.
+ */
+const unsent = new Map();
+const isWithdrawal = entry => !!entry && !!(entry.void || entry.defence?.warned);
+function withUnsent(stored) {
+	if (!unsent.size) return stored;
+	const all = {...stored};
+	for (const [id,mark] of unsent) {
+		// A record that was dropped altogether stays dropped.
+		if (all[id] === 0) continue;
+		all[id] = lean({...all[id],...(mark.void && {void:true}),...(mark.defence && {defence:{id:mark.defence,warned:true}})});
+	}
+	return all;
+}
+function dropCopy() {
+	const stored = storedRecords();
+	for (const [id,entry] of Object.entries(ledger ?? {})) {
+		if (!isWithdrawal(entry) || JSON.stringify(stored[id]) === JSON.stringify(entry)) continue;
+		unsent.set(id,{void:!!entry.void,defence:entry.defence?.warned ? entry.defence.id : undefined});
+	}
+	ledger = undefined;
+	ledgerTries = 0;
+}
+const records = () => ledger ?? withUnsent(storedRecords());
 // The stored ID, which survives the deletion of the user.
 const authorId = message => { const author = message._source?.author ?? message.author; return author?.id ?? author ?? null; };
 const print = message => JSON.stringify([card(message),authorId(message),!!message.blind,message.whisper ?? [],
@@ -74,7 +101,7 @@ function queueLedger() {
 	queueMicrotask(storeLedger);
 }
 // The stored value has been through JSON, which drops what the working copy holds as undefined.
-const isStored = value => JSON.stringify(game.settings.get(SYSTEM_ID,LEDGER) ?? {}) === JSON.stringify(value);
+const isStored = value => JSON.stringify(storedRecords()) === JSON.stringify(value);
 /**
  * Store the working copy, and keep it until the stored record is seen to match:
  * core returns normally when a hook refuses a write, and a failed write throws.
@@ -85,21 +112,26 @@ async function storeLedger() {
 	ledgerQueued = false;
 	clearTimeout(ledgerTimer);
 	// Another GM keeps the record now, from what is stored: this copy is older and must not replace it.
-	if (!isActiveGM()) return void (ledger = undefined);
+	// A write already sent when the other GM took over cannot be recalled: core has no conditional write.
+	if (!isActiveGM()) return dropCopy();
+	// Active again: the withdrawals that were never stored are stored now.
+	if (!ledger && unsent.size) ledger = records();
 	const value = ledger;
-	if (!value) return;
+	// The boundary can move with no record to store: the audit raises it past old attacks.
+	if (!value && raised <= storedFloor()) return;
 	try {
 		if (raised > storedFloor()) await game.settings.set(SYSTEM_ID,FLOOR,raised);
-		if (isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
+		if (value && isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
 	} catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
 	// A later change has queued its own write.
 	if (ledger !== value) return;
-	if (storedFloor() >= raised && isStored(value)) {
+	if (storedFloor() >= raised && (!value || isStored(value))) {
 		ledger = undefined;
 		ledgerTries = 0;
+		if (value) unsent.clear();
 		return;
 	}
-	if (!isActiveGM()) return void (ledger = undefined);
+	if (!isActiveGM()) return dropCopy();
 	if (++ledgerTries === LEDGER_WARN) ui.notifications.error(game.i18n.localize("MAELSTROM.combat.ledgerNotStored"),{permanent:true});
 	// It stops trying after a while, and starts again with the next card.
 	if (ledgerTries < LEDGER_TRIES) ledgerTimer = setTimeout(queueLedger,Math.min(30000,500 * 2 ** ledgerTries));
@@ -495,7 +527,7 @@ export function recordExchange(message, userId) {
 		if (known) note(message.id,{...known,void:true});
 		return warnWithdrawn("attack",user,message);
 	}
-	learnAttack(message);
+	learnAttack(message,true);
 }
 
 /** A card was changed, or deleted when `changes` is absent. */
@@ -522,11 +554,12 @@ export function watchExchange(message, changes, userId) {
 	else if (stageOf(message) === "attack") learnAttack(message);
 }
 
-function learnAttack(message) {
+/** `posted` is a card seen as it is created. Any other must carry the server's creation time, past the boundary. */
+function learnAttack(message, posted = false) {
 	const known = records()[message.id];
 	if (known === 0) return;
 	if (!known) {
-		if (floor() && !(createdAt(message) > floor())) return;
+		if ((floor() || !posted) && !(createdAt(message) > floor())) return;
 		// The record is what makes the attack usable, so it is checked without one.
 		try { binding(message); } catch { return; }
 		note(message.id,attackEntry(message));
@@ -548,8 +581,12 @@ export function auditExchanges() {
 			count++;
 		}
 	}
-	// Only recent cards: an old attack that was dropped is not learnt again.
-	Array.from(game.messages.values()).filter(message => stageOf(message) === "attack").slice(-LEDGER_SIZE).forEach(learnAttack);
+	// Only recent cards: an old attack that was dropped is not learnt again. The older ones are put
+	// behind the boundary, or an update of one would later be taken for a card that became usable.
+	const attacks = Array.from(game.messages.values()).filter(message => stageOf(message) === "attack");
+	raised = Math.max(raised,...attacks.slice(0,-LEDGER_SIZE).map(createdAt));
+	attacks.slice(-LEDGER_SIZE).forEach(message => learnAttack(message));
+	queueLedger();
 	if (count) ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn.offline",{count}),{permanent:true});
 }
 
@@ -560,7 +597,8 @@ export function auditExchanges() {
 const redrawn = new Map();
 export function ledgerChanged(value) {
 	// A window that is no longer the active GM reads what the active one stored, not its own unsent copy.
-	if (ledger && !isActiveGM()) ledger = undefined;
+	if (ledger && !isActiveGM()) dropCopy();
+	else if (unsent.size && isActiveGM()) queueLedger();
 	for (const [id,entry] of Object.entries(value ?? {})) {
 		const state = JSON.stringify(entry);
 		if (!entry || redrawn.get(id) === state) continue;

@@ -749,4 +749,55 @@ test("a GM that stops being the active one does not write its older record over 
 	await t.change({id:"later"},{blind:true},"gm");
 	assert.ok(game.settings.get(null,"exchangeLedger").later,"and does not build on its old copy");
 	t0.mock.timers.reset();
+
+	// A withdrawal that never reached storage is not lost with the copy. The player changes the attack,
+	// the GM's write fails, the player puts the card back as it was, and another GM takes over for a while.
+	const w=table();
+	w.dice.push(40);
+	const struck=await w.attack();
+	const reply=await w.defend(struck,90,w.foe);
+	w.store.failing=true;
+	struck.rolls=[{total:1}];
+	await w.change(struck,{rolls:[]},"player");
+	assert.match(w.warnings.pop(),/Ann changed an attack card against b/);
+	struck.rolls=[{total:40}];
+	game.user=w.gm;
+	game.users.activeGM={id:"other"};
+	w.store.failing=false;
+	ledgerChanged(game.settings.get(null,"exchangeLedger"));
+	assert.equal(game.settings.get(null,"exchangeLedger")[struck.id].void,undefined,"the mark never reached storage");
+	assert.equal(w.button(reply),undefined,"this window still refuses the attack it saw withdrawn");
+	game.users.activeGM=w.gm;
+	ledgerChanged(game.settings.get(null,"exchangeLedger"));
+	await new Promise(setImmediate);
+	assert.equal(game.settings.get(null,"exchangeLedger")[struck.id].void,true,"and stores the mark once it is the active GM again");
+	assert.equal(w.button(reply),undefined);
+});
+
+test("attacks older than the audit looks at cannot be learnt later through an update",async () => {
+	const t=table();
+	t.gm.away=true;
+	t.dice.push(40);
+	const old=await t.attack();
+	for (let i=0;i<310;i++) { t.dice.push(50); await t.attack(); }
+	// A world with more attack cards than the audit reads: an upgrade, or a long time with no GM connected.
+	t.gm.away=false;
+	await t.asGM(auditExchanges);
+	assert.equal(game.settings.get(null,"exchangeLedger")[old.id],undefined);
+	assert.ok(game.settings.get(null,"exchangeFloor") >= old._stats.createdTime,"the boundary is stored even when no record changed");
+	await t.change(old,{flags:{other:{x:1}}},"player");
+	game.user=t.foe;
+	assert.equal(t.button(old),undefined,"an old attack does not become usable by being edited");
+	assert.ok(t.button(t.last()),"a recent one was learnt");
+	// A card with no creation time from the server, from a world older than Foundry 12, is only learnt as it is posted.
+	const bare=table();
+	bare.gm.away=true;
+	bare.dice.push(40);
+	const unstamped=await bare.attack();
+	delete unstamped._stats;
+	bare.gm.away=false;
+	await bare.asGM(auditExchanges);
+	await bare.change(unstamped,{flags:{other:{x:1}}},"player");
+	game.user=bare.foe;
+	assert.equal(bare.button(unstamped),undefined);
 });

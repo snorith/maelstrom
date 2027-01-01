@@ -185,17 +185,27 @@ export async function untilDisconnect(task) {
 	finally { signal.removeEventListener("abort", cancel); }
 }
 
-/** Journal records split by owner: deleting an inherited one would leave a tombstone and a gap. */
+/** The base actor's records that a token's delta has changed or deleted. Never legitimate: see discardCopies. */
+function alteredCopies(actor) {
+	const delta = actor.parent?.delta?.collections.items;
+	return Array.from(actor.parent?.baseActor?.items ?? []).filter((item) => journalEntry(item) && delta?.manages(item.id));
+}
+
+/**
+ * Journal records split by owner: deleting an inherited one would leave a tombstone and a gap.
+ * A token's changed or deleted copies count as the base actor's records, which repair puts back first.
+ */
 function journalRecords(actor) {
-	const base = actor.parent?.baseActor;
-	const records = Array.from(actor.items, (item) => item._source ?? item).filter(journalEntry);
+	const base = actor.parent?.baseActor, altered = alteredCopies(actor), restored = new Set(altered.map((item) => item.id));
+	const records = [...Array.from(actor.items).filter((item) => !restored.has(item.id)), ...altered].map((item) => item._source ?? item).filter(journalEntry);
 	return { owned: records.filter((item) => !base?.items.has(item._id)), inherited: records.filter((item) => base?.items.has(item._id)) };
 }
 
-/** What a repair would delete and store. */
+/** What a repair would delete and store. `restores` is set when it first puts back a token's copies of base records. */
 export function woundRepairPlan(actor) {
 	const { owned, inherited } = journalRecords(actor);
-	return planRepair(owned, inherited, actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
+	const plan = planRepair(owned, inherited, actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
+	return alteredCopies(actor).length ? { ...plan, restores: true } : plan;
 }
 
 /** Core also returns normally when a hook refuses or alters an update. A token must hold its own numbers. */
@@ -232,8 +242,7 @@ export function repairWoundJournal(actor) {
 		if (woundStatus(actor) !== "invalidJournal") return false;
 		if (actor.parent?.baseActor?.system.woundJournalError) throw codeError("repairBase");
 		// A base actor's record that the token deleted or changed leaves a gap no deletion can close.
-		const delta = actor.parent?.delta?.collections.items;
-		const altered = Array.from(actor.parent?.baseActor?.items ?? []).filter((item) => journalEntry(item) && delta?.manages(item.id)).map((item) => item.id);
+		const altered = alteredCopies(actor).map((item) => item.id);
 		if (altered.length) {
 			await discardCopies(actor, altered);
 			changed(actor);

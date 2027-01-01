@@ -251,7 +251,22 @@ Found by Codex while checking these fixes: a GM window whose write was still bei
 another GM became the active one, write its older copy over the newer stored record. A window that is not
 the active GM now drops its copy before any write, and when the stored record changes.
 
+Codex's second round, on that fix: a write already sent when another GM takes over cannot be recalled
+(core has no conditional write; documented, not fixable on a client), and dropping the copy also dropped
+withdrawals that never reached storage. Those marks are now kept apart and stored when the window is the
+active GM again.
+
+Two further outside findings, both fixed with tests:
+- The repair prompt for a token described deleting history and restoring stored numbers when the repair
+  would only put back the token's copies of its actor's records. The plan is now made as it will be after
+  that step, and the prompt says what is put back (`repairCopies`).
+- The audit reads the last 300 attacks. Older ones had no record and no boundary, so a later update of one
+  made it a new attack. The audit now moves `exchangeFloor` past them, and a card with no server creation
+  time is learnt only as it is posted.
+
 Limits left:
+- A setting write already on its way when another GM becomes the active one can land after that GM's
+  and replace it. It needs a handoff within one round trip of a card being recorded.
 - While the record cannot be stored, players and other GMs work from the stored one. A defence withdrawn
   in that time can still show Defend on a player's client; the active GM's client refuses the second roll,
   and a second GM resolving meanwhile is not covered.

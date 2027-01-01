@@ -94,7 +94,8 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   The one exception is `repairWoundJournal`, for an invalid journal only: it changes the
   actor's `woundEpoch` first, so requests made before the repair are rejected. Before
   that, a token's own copies and deletions of its base actor's records are discarded
-  (never valid, and it writes no epoch when that alone mends the history).
+  (never valid, and it writes no epoch when that alone mends the history). `woundRepairPlan`
+  plans as if that were done and sets `restores`, so the GM is asked about what will happen.
   A broken history whose first record names a parent that cannot be read, or none,
   is repaired to the stored numbers: no other readable history is adopted.
   `inheritedHead` picks the stream a copy or token starts from. Streams of a token's
@@ -118,9 +119,12 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   compares the card with its record again whenever it is used, Correction included. The GM's
   working copy of the record is kept until the stored setting is seen to match it; a refused
   or failed write is tried again. A window that stops being the active GM drops its copy and
-  never writes it. An evicted record is
+  starts no further write (one already sent cannot be recalled). It keeps the withdrawals that never
+  reached storage, and stores them when it is active again. An evicted record is
   kept as spent, and when spent records are forgotten the `exchangeFloor` setting keeps
-  the server's creation time of the newest one: no older attack is learnt again. A lost
+  the server's creation time of the newest one: no older attack is learnt again. The audit
+  moves it past the attacks it does not read, and only a card seen as it is posted is learnt
+  without a creation time. A lost
   record must never be worth anything to a player. The record is not private storage:
   the server sends every chat message to every client, whispered or not, and Foundry
   has no world storage that players cannot read. `module/ability-rolls.mjs` adapts Foundry visibility modes,

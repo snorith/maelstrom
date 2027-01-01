@@ -10,6 +10,7 @@
   "MAELSTROM.wounds.coordinator.repairBase": "This token inherits its wound history from its base character. Repair the base character first.",
   "MAELSTROM.wounds.coordinator.unavailable": "Wound editing needs a connected GM.",
   "MAELSTROM.wounds.journal.repairConfirm": "This deletes the unreadable wound history and keeps the last readable wounds. Undo history, conditions, stun, bandages and healing exclusions are lost. Unconfirmed changes made earlier will not be applied.",
+  "MAELSTROM.wounds.journal.repairCopies": "This token changed or deleted wound records that belong to its actor. Those changes are discarded, and the token shows the actor's recorded wounds again.",
   "MAELSTROM.wounds.journal.repairFormer": "This deletes unreadable wound records left by the character this token used to represent. The current character's wounds are not changed.",
   "MAELSTROM.wounds.journal.repairUncertain": "No earlier history could be identified as this character's own, so these are its stored wound numbers and may be out of date. Check them and correct the wounds after the repair.",
   "MAELSTROM.wounds.journal.repaired": "Wound history repaired. Check the wounds and re-enter any conditions.",

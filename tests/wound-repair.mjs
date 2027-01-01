@@ -482,8 +482,11 @@ test("a token's deleted or changed copy of a base record is restored, by the hoo
 	// With no GM connected nothing undid the deletion: the token sees a gap in the base history.
 	token.drop(middle.id);
 	assert.equal(service.woundStatus(token), "invalidJournal");
+	// The GM is asked about what the repair will do: put the records back, and store or delete nothing.
+	assert.deepEqual(service.woundRepairPlan(token), { records: [], state: null, restores: true });
 	assert.equal(await service.repairWoundJournal(token), true);
 	assert.equal(service.woundStatus(token), "ready");
+	assert.equal(service.woundRepairPlan(token).restores, undefined);
 	assert.equal(state(token).wounds[0], 4);
 	assert.deepEqual(token.log, [], "nothing is stored or deleted when restoring is enough");
 	// Core returns normally when a hook refuses the restore. Repair stops there and deletes nothing.
@@ -504,6 +507,13 @@ test("a token's deleted or changed copy of a base record is restored, by the hoo
 	const copy = token.add(middle.toObject());
 	copy.flags.maelstrom.woundJournal.state.wounds[0] = 50;
 	assert.equal(service.woundStatus(token), "invalidJournal");
+	assert.deepEqual(service.woundRepairPlan(token), { records: [], state: null, restores: true });
+	// A record of the token's own that is also broken is still planned for, as it will be after the copies are put back.
+	const ownRecord = token.add(record({ items: base.items, uuid: token.uuid, system: token.system, parent: token.parent }, 7));
+	ownRecord.flags.maelstrom.woundJournal.state.wounds[0] = 60;
+	const both = service.woundRepairPlan(token);
+	assert.deepEqual([both.restores, both.state.wounds[0], both.records.length], [true, 4, 1]);
+	token.own.delete(ownRecord.id);
 	await service.repairWoundJournal(token);
 	assert.equal(service.woundStatus(token), "ready");
 	assert.equal(state(token).wounds[0], 4);
