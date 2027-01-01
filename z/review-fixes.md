@@ -381,8 +381,12 @@ Anything that is not a plain object now ends a path. The kept mark's clearing on
 test of its own: a player's new item under the ID clears it too.
 
 A third Codex pass (NOT READY, fixed): that route, which is older than this round, was not reported at
-all for the stored wound numbers and the repair epoch. A player's write of `system.wounds` or
+all for the stored wound numbers and the repair epoch. A player's write of `system.wounds.wounds`, `system.wounds.bloodloss` or
 `flags.maelstrom.woundEpoch` on a character that holds wound records is now reported from the actor
 update, for world actors and synthetic ones alike. It is a warning only: the write itself stands, as with
 any record a player rewrites. Not verified: whether Foundry 14 can hand a hook an operator still in its
 serialized form (`__$OPERATOR$__`), which would not be recognised.
+The first form of that fix matched all of `system.wounds`, which also holds the injury notes a player
+edits on the sheet (found by the agent relaying Codex's fourth pass; Codex missed it). It is narrowed to
+the two numeric fields, in the token report too. The test calls the handler directly: that core routes a
+token's sheet through the synthetic actor's `updateActor` was read in source, and is a live check.

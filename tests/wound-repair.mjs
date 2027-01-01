@@ -500,7 +500,8 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	// The same numbers and the repair epoch written on the actor itself, as a changed client can: for an
 	// unlinked token that is its synthetic actor, which core reports as an actor update and not a token's.
 	warnings.length = 0;
-	for (const changes of [{ system: { biography: "x" } }, { name: "x" }, { flags: { maelstrom: { other: 1 } } }, { flags: { core: {} } }]) service.actorItemsUpdated(spare, changes, {}, "player");
+	for (const changes of [{ system: { biography: "x" } }, { name: "x" }, { flags: { maelstrom: { other: 1 } } }, { flags: { core: {} } },
+		{ system: { wounds: { injuries: "a note" } } }, { "system.wounds.longterm": "x" }, { system: { wounds: {} } }]) service.actorItemsUpdated(spare, changes, {}, "player");
 	service.actorItemsUpdated(makeActor("Actor.plain"), { system: { wounds: { wounds: [] } } }, {}, "player");
 	service.actorItemsUpdated(spare, { system: { wounds: { wounds: [] } } }, {}, "gm");
 	assert.equal(warnings.length, 0, "ordinary edits, a character with no history, and a GM are not reported");
@@ -515,7 +516,8 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	warnings.length = 0;
 	const onToken = { uuid: "Scene.s.Token.t", actorLink: false, actor: built };
 	for (const changes of [{ delta: { system: { biography: "x" } } }, { delta: { name: "x" } }, { x: 1 }, { delta: { itemsX: 1 } },
-		{ delta: { system: { woundsOld: 1 } } }, { "delta.system.-=biography": null }, { delta: { flags: { other: { a: 1 } } } }]) service.tokenUpdated(onToken, changes, {}, "player");
+		{ delta: { system: { woundsOld: 1 } } }, { "delta.system.-=biography": null }, { delta: { flags: { other: { a: 1 } } } },
+		{ delta: { system: { wounds: { injuries: "a note" } } } }]) service.tokenUpdated(onToken, changes, {}, "player");
 	assert.equal(warnings.length, 0, "an ordinary token edit is not reported as a change to the wound history");
 	for (const changes of [{ delta: { items: [] } }, { delta: { system: { wounds: [] } } }, { delta: { "==system": {} } }, { "==delta": {} }, { delta: null },
 		{ delta: { flags: { maelstrom: { woundEpoch: "x" } } } }, { delta: { "-=flags": null } }, { "delta.system.wounds.wounds": [] }, { delta: { "flags.maelstrom.woundEpoch": "x" } },
