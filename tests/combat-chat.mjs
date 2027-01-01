@@ -842,9 +842,9 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	const early=await shuffled.attack();
 	for (let i=0;i<2310;i++) { shuffled.dice.push(50); await shuffled.attack(); }
 	const later=Array.from(shuffled.messages.values()).slice(1);
-	// The waiting attack is the oldest by the server's time and is deliberately left last in the log.
+	// The log is in the reverse of the order of creation, newest first, and the oldest card is last.
 	shuffled.messages.clear();
-	for (const m of [...later,early]) shuffled.messages.set(m.id,m);
+	for (const m of [...later.toReversed(),early]) shuffled.messages.set(m.id,m);
 	shuffled.gm.away=false;
 	await shuffled.asGM(auditExchanges);
 	assert.equal(game.settings.get(null,"exchangeLedger")[early.id],undefined,"its place in the log earns an old card nothing");

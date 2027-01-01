@@ -197,15 +197,16 @@ function alteredCopies(actor) {
  */
 function journalRecords(actor) {
 	const base = actor.parent?.baseActor, altered = alteredCopies(actor), restored = new Set(altered.map((item) => item.id));
-	const records = [...Array.from(actor.items).filter((item) => !restored.has(item.id)), ...altered].map((item) => item._source ?? item).filter(journalEntry);
-	return { owned: records.filter((item) => !base?.items.has(item._id)), inherited: records.filter((item) => base?.items.has(item._id)) };
+	const own = Array.from(actor.items).filter((item) => !restored.has(item.id));
+	const records = [...own, ...altered].map((item) => item._source ?? item).filter(journalEntry);
+	return { owned: records.filter((item) => !base?.items.has(item._id)), inherited: records.filter((item) => base?.items.has(item._id)), restores: altered.length > 0 };
 }
 
 /** What a repair would delete and store. `restores` is set when it first puts back a token's copies of base records. */
 export function woundRepairPlan(actor) {
-	const { owned, inherited } = journalRecords(actor);
+	const { owned, inherited, restores } = journalRecords(actor);
 	const plan = planRepair(owned, inherited, actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
-	return alteredCopies(actor).length ? { ...plan, restores: true } : plan;
+	return restores ? { ...plan, restores } : plan;
 }
 
 /** Core also returns normally when a hook refuses or alters an update. A token must hold its own numbers. */

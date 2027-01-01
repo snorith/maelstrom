@@ -194,6 +194,9 @@ test("repair follows the broken history's own ancestor, not the stream with the 
 	onToken[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
 	const tokenPlan = planRepair(onToken, base, token("t", "b2"), baseline, from("Actor.b2"));
 	assert.deepEqual([tokenPlan.state.wounds[0], !!tokenPlan.uncertain], [2, false]);
+	// A token that was repaired before no longer inherits: broken again, it gets its stored numbers, and the GM is told so.
+	const again = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true });
+	assert.deepEqual([again.state, again.uncertain], [{ ...baseline }, true]);
 	// A parent that is itself partly unreadable gives its last readable state.
 	c[0].flags.maelstrom.woundJournal.parentScope = "Actor.b";
 	b[1].flags.maelstrom.woundJournal.state.wounds[0] = 50;

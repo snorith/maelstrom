@@ -214,7 +214,8 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 		// A named stream that cannot be read: any other history is someone else's, or an earlier
 		// ancestor's, and adopting it would store wounds that were never this character's.
 		const base = inherited.filter((item) => journalEntry(item).scope === parent);
-		if (!base.length) return stored;
+		// A token repaired before takes nothing from its base actor: what it gets is its stored numbers.
+		if (!base.length || overrides?.repaired) return stored;
 		try { return { state: readWoundJournal(base, scope, baseline, overrides).state }; }
 		catch { return stored; }
 	}

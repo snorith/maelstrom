@@ -86,7 +86,7 @@ function note(id, entry) {
 /** Trim the record to its sizes and queue its write. */
 function settle(all) {
 	// Withdrawn cards are counted apart, so that posting many cards cannot push one out.
-	const keep = flag => Object.keys(all).filter(key => all[key] && !!(all[key].void || all[key].defence?.warned) === flag).slice(-LEDGER_SIZE);
+	const keep = flag => Object.keys(all).filter(key => all[key] && isWithdrawal(all[key]) === flag).slice(-LEDGER_SIZE);
 	const kept = new Set([...keep(true),...keep(false)]);
 	// An attack that no longer fits is remembered as spent: it can never be learnt again as new.
 	const spent = new Set(Object.keys(all).filter(key => !kept.has(key)).slice(-SPENT_SIZE));

@@ -151,3 +151,6 @@ None of this has been run in a live world. Do the first two before anything else
 - As GM, whisper a recorded defence to yourself without changing the attack. The player must lose **Defend**, and the GM's own Defend roll must get **Resolve**. Repeat after taking the character away from the defender's player.
 - Resolve an attack, undo it, have the author change the roll, then try Correction: it must refuse.
 - Undo a parent attack, then delete that undo record from the player's console while resolving the counterattack. The counterattack must not be recorded.
+- On an unlinked token, delete a wound record inherited from its actor with no GM connected, then as GM use Repair history. The prompt must say the actor's records are put back, and not offer to restore stored numbers.
+- In a world with more than 300 attack cards in chat, load as GM, then edit an old attack card's flags as a player. It must not gain **Defend**. Post a new attack: it must.
+- With two GMs connected, have the active one disconnect in the middle of an exchange. The other must be able to resolve it, and the first, on return, must not undo that.
