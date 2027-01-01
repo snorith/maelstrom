@@ -339,3 +339,28 @@ Limits left by this round:
 - A GM reroll made under the earlier code names no defence (`replaces`) and has to be rolled again.
 - Cards are redrawn on an actor's ownership update only. A user's role change, or a base actor's
   ownership seen through an unlinked token, may need a reload.
+
+### Fifth outside review (1 January 2027)
+
+Ten findings, all real.
+- A biography text already answered for (X, Y, then X again, or the text that was there at the start)
+  ended the save loop although it had replaced the save, which was then lost and reported as stored.
+  Such a text is no longer asked about, but the save is written again, at most five times.
+- A kept player-made record was put back on deletion only if the whole history then read. With another
+  record damaged it was dropped for good. The decision to keep it is now remembered; a record no GM was
+  active to judge is put back when a record that is not a player's follows it in its history.
+- A deleted attack known only by a withdrawal mark (no copy of the card) threw while the warning was
+  built. The deleted card is used for the warning.
+- Any write of an unlinked token's delta was reported as a change to the wound history. Only a delta
+  that writes items or `system.wounds`, or replaces a part whole, is reported.
+- The documented syntax loop returned success on a failure (`|| break`). It now runs in a subshell
+  and exits 1.
+- The live tamper checks could not reach the GM: the item class refuses those writes on the calling
+  client. The checklist now says how to remove that guard in the player's console.
+- Four language keys removed earlier in this branch are back. They are unused; the rule is add-only.
+- `dependencyStands` no longer takes a reader that only the tests passed.
+- The map of drawn card states is pruned with the record.
+- README_DEV: the tombstone's `download` URL is edited by hand; only the root manifest is stamped.
+
+Limit: a never-judged player-made record with nothing but other player-made records after it stays
+deleted when its author deletes it, even if the GM had no chance to look at it.

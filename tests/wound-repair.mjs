@@ -423,6 +423,51 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	assert.equal(Array.from(built.items).length, 2);
 	assert.match(warnings.pop(), /has been removed/);
 
+	// Another record is damaged, so the history reads neither with the kept record nor without it.
+	// The kept record is put back all the same: what was built on it still needs it.
+	const keptNow = built.own.get(base1.id), later = Array.from(built.items).find((item) => item !== keptNow);
+	const intact = structuredClone(later.flags.maelstrom.woundJournal);
+	later.flags.maelstrom.woundJournal.revision = 7;
+	assert.equal(service.woundStatus(built), "invalidJournal");
+	warnings.length = 0;
+	built.own.delete(base1.id);
+	await service.recordDeleted(keptNow, {}, "player");
+	assert.ok(built.own.has(base1.id), "a kept record is restored whatever else is damaged");
+	assert.match(warnings.pop(), /put back as it was/);
+	later.flags.maelstrom.woundJournal = intact;
+	assert.equal(service.woundStatus(built), "ready");
+	// The same for a player-made record no GM was active to judge, which a GM's record follows.
+	const lone = makeActor("Actor.lone");
+	users.activeGM = null;
+	const unjudged = lone.add(record(lone, 5));
+	await service.recordCreated(unjudged, {}, "player");
+	users.activeGM = gm;
+	await service.submitWoundOperation(lone, set(6, 5));
+	Array.from(lone.items).at(-1).flags.maelstrom.woundJournal.revision = 7;
+	lone.own.delete(unjudged.id);
+	await service.recordDeleted(unjudged, {}, "player");
+	assert.ok(lone.own.has(unjudged.id), "a record the GM's records follow is restored whatever else is damaged");
+	// Alone, with nothing after it, a player's own record stays deleted.
+	const single = makeActor("Actor.single");
+	users.activeGM = null;
+	const own = single.add(record(single, 5));
+	await service.recordCreated(own, {}, "player");
+	users.activeGM = gm;
+	single.own.delete(own.id);
+	await service.recordDeleted(own, {}, "player");
+	assert.equal(single.own.has(own.id), false);
+
+	// An unlinked token's other differences from its actor are written through the token too. Only
+	// items and the stored wound numbers are reported.
+	warnings.length = 0;
+	const onToken = { uuid: "Scene.s.Token.t", actorLink: false, actor: built };
+	for (const changes of [{ delta: { system: { biography: "x" } } }, { delta: { name: "x" } }, { x: 1 }]) service.tokenUpdated(onToken, changes, {}, "player");
+	assert.equal(warnings.length, 0, "an ordinary token edit is not reported as a change to the wound history");
+	for (const changes of [{ delta: { items: [] } }, { delta: { system: { wounds: [] } } }, { delta: { "==system": {} } }, { "==delta": {} }, { delta: null }]) {
+		service.tokenUpdated(onToken, changes, {}, "player");
+		assert.match(warnings.pop() ?? "", /cannot be put back automatically/, JSON.stringify(changes));
+	}
+
 	// Both records deleted in one request. Core removes them all before it reports any, so each alone
 	// looks unneeded: the empty history reads. They are judged together and both are put back.
 	const pair = makeActor("Actor.pair");

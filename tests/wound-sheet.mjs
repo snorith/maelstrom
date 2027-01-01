@@ -545,4 +545,29 @@ test("two biographies saved at the same moment are both kept, or the later write
 		for (let turn = 0; turn < 6; turn++) await settle();
 		assert.equal(other.actor.system.biography, "B<hr>A", `the text kept at the first question survives Use Mine at the second (${after ? "after" : "before"} the write)`);
 	}
+	// A text already answered for comes back and replaces this save: X, Y, then X again, or the text
+	// that was there to begin with. It is not asked about again, and the save is written again.
+	for (const [crossing, expected] of [[["X", "Y", "X"], "Y<hr>X<hr>A"], [["old"], "A"]]) {
+		const { sheet: other } = fixture();
+		const sent = [], answers = ["mine", null, null], waiting = [...crossing], errors = [];
+		foundry.applications.api.DialogV2 = { wait: async () => answers.shift() };
+		ui.notifications.error = (text) => errors.push(text);
+		other.actor.system = { biography: "old" };
+		other.actor.update = async ({ system }) => {
+			sent.push(system.biography); other.actor.system.biography = system.biography;
+			// Each of the other owner's saves lands just after this one's write.
+			const text = waiting.shift();
+			if (text === undefined) return;
+			other.actor.system.biography = text;
+			Hooks.callAll("updateActor", other.actor, { system: { biography: text } }, {}, "other");
+		};
+		const handlers = {}, field = { name: "system.biography", value: "old", matches: () => true, hasAttribute: () => false };
+		other.element = { addEventListener: (name, fn) => { handlers[name] = fn; } };
+		await other._onFirstRender({}, {});
+		handlers.open({ target: field });
+		field.value = "A";
+		other._onChangeForm({}, { target: field });
+		for (let turn = 0; turn < 12; turn++) await settle();
+		assert.deepEqual([other.actor.system.biography, errors], [expected, []], `the save is stored after ${crossing.join(", ")}`);
+	}
 });

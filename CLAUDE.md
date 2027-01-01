@@ -17,7 +17,7 @@ and `z/SPEC.md`; `z/SPEC.md` is the contract for what the system must do).
 ## Commands
 
 ```shell
-for f in module/*.mjs module/*/*.mjs; do node --check "$f" || break; done   # syntax (node --check reads only its first file)
+(for f in module/*.mjs module/*/*.mjs; do node --check "$f" || exit 1; done)   # syntax (node --check reads only its first file; the subshell keeps the failure status)
 node scripts/check-load.mjs       # imports the entry module; catches circular-import crashes
 mise install                      # node 24 — needed only for release tooling/scripts
 ```
@@ -78,12 +78,14 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   A fixed embedded equipment-item ID claims each next actor-scoped revision.
   Core serialized duplicate-ID rejection arbitrates competing/late writers.
   Players own their characters, so the server lets them create, change and delete
-  these records. The active GM always warns, naming the user. It removes a record it
+  these records (the item class refuses them only on the client that calls it). The active GM always warns, naming the user. It removes a record it
   saw a player create (unless valid records were since built on it) and recreates
   a record at the moment a player deletes it, from the deleted document. A rewritten record is only reported. Never restore from a
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
-  A kept player-made record is recreated like any other when its author deletes it.
+  A kept player-made record is recreated like any other when its author deletes it. That it
+  was kept is remembered (`keptForged`); one never judged is needed when a record that is not a
+  player's follows it. Neither test reads the whole history, which unrelated damage would fail.
   Deleted records of an actor wait together and are judged in its queue, whatever request or
   user they came from: core removes a whole batch before it reports any, and a second deletion
   can arrive while the first is being undone.

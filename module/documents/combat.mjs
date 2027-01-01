@@ -553,7 +553,9 @@ export function watchExchange(message, changes, userId) {
 		if (parent && !all[parent].defence.warned) note(parent,{...all[parent],defence:changes ? {id:message.id,print:print(message)} : undefined});
 	} else if (known && !known.void && !(changes && print(message) === known.print)) {
 		note(message.id,{...known,void:true});
-		warnWithdrawn(changes ? "attack" : "attackDeleted",user,changes ? message : {flags:{maelstrom:{exchange:JSON.parse(known.print)[0]}}});
+		// The record names the card as it was posted. One rebuilt from a withdrawal alone holds no copy.
+		const attack = changes || !known.print ? message : {flags:{maelstrom:{exchange:JSON.parse(known.print)[0]}}};
+		warnWithdrawn(changes ? "attack" : "attackDeleted",user,attack);
 	} else if (parent && !all[parent].defence.warned && !(changes && print(message) === all[parent].defence.print)) {
 		note(parent,{...records()[parent],defence:{...all[parent].defence,warned:true}});
 		warnWithdrawn("defence",user,game.messages.get(parent));
@@ -617,6 +619,8 @@ export function ledgerChanged(value) {
 	// A window that is no longer the active GM reads what the active one stored, not its own unsent copy.
 	if (ledger && !isActiveGM()) dropCopy();
 	else if (unsent.size && isActiveGM()) queueLedger();
+	// A record that was forgotten is not drawn again.
+	for (const id of redrawn.keys()) if (!value?.[id]) redrawn.delete(id);
 	for (const [id,entry] of Object.entries(value ?? {})) {
 		const state = JSON.stringify(entry);
 		if (!entry || redrawn.get(id) === state) continue;

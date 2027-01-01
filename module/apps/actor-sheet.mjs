@@ -179,14 +179,20 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 			// Whole texts already offered to this user. A shorter text is not "contained" in a longer one:
 			// it may be the other owner's deletion.
 			const merged = new Set();
-			for (;;) {
+			for (let again = 0;;) {
 				const saved = (biography.before ?? "") + text;
 				const crossed = await this.#storeBiography(saved);
 				// Core also returns normally when a hook refuses the update.
-				if (saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
+				if (crossed === undefined && saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
+				if (crossed === undefined || crossed === saved) break;
+				// A text this user has already answered for is not asked about again, but it has still
+				// replaced this save, which is written again. Not without end: the save then fails, and says so.
+				if (crossed === stored || merged.has(crossed)) {
+					if (++again > 5) throw new Error("The biography kept being replaced.");
+					continue;
+				}
 				// Two owners can each save before seeing the other's text. The server keeps
 				// the later save, and that writer alone has seen both, so it is asked here.
-				if (crossed === undefined || crossed === stored || crossed === saved || merged.has(crossed)) break;
 				const replace = await this.#replaceBiography();
 				// Someone may have saved again while the question was open: that text is kept too.
 				const now = this.actor.system.biography;

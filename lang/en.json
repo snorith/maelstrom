@@ -452,5 +452,9 @@
   "MAELSTROM.desk.initiativeFailed": "Initiative roll failed",
   "MAELSTROM.settings.autoRounds.name": "Automatic combat rounds",
   "MAELSTROM.settings.autoRounds.hint": "The active GM applies bleeding, bandaging, stun and timed effects when a round ends.",
-  "MAELSTROM.check.hotbar.missingActor": "Actor not found."
+  "MAELSTROM.check.hotbar.missingActor": "Actor not found.",
+  "MAELSTROM.wounds.journal.foreignRemoved": "A wound record for {name} was created outside the wound controls and has been removed.",
+  "MAELSTROM.wounds.journal.foreignKept": "A wound record for {name} was created outside the wound controls and later changes build on it. Review the wound history.",
+  "MAELSTROM.settings.characterSheet.name": "Character Sheet",
+  "MAELSTROM.settings.characterSheet.hint": "Select the PC character sheet to use."
 }

@@ -219,7 +219,9 @@ was removed after the rewrite (behavioral spec: `z/SPEC.md`; full history: `v0.3
    release to the Foundry package registry via the
    [Package Release API](https://foundryvtt.com/article/package-release-api/)
 
-Do not hand-edit the manifest/download URLs — the workflow owns them.
+Do not hand-edit the `manifest`/`download` URLs in the root `system.json`: the workflow stamps
+them. The tombstone `src/system.json` is the exception. The workflow only checks it, so its
+`download` URL is edited by hand in step 1.
 
 ### How updates reach users (the two-URL pattern)
 

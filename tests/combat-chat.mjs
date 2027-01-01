@@ -230,7 +230,9 @@ function table() {
 	// A write a hook refuses returns normally and stores nothing; a failed one throws.
 	const store={refused:false,failing:false,errors:[]};
 	// The stored histories, as the GM's commit reads them.
-	const reads=async actor=>({items:actor.items,baseline});
+	const storage={read:actor=>actor.items};
+	globalThis.CONFIG??={};
+	CONFIG.Item={documentClass:{database:{get:async(_cls,{parent})=>storage.read(parent)}}};
 	// The active GM's client sees every card as it is posted.
 	// Its record reaches the other clients through the world setting, a moment later.
 	// The write of the record belongs to the GM's client as well, so it finishes before the user changes back.
@@ -273,7 +275,7 @@ function table() {
 			async applyWoundOperation(operation,options){
 				// The GM's commit refuses a change whose dependency no longer stands.
 				this.sent.push(options);
-				if (!await dependencyStands(options?.requires,reads)) throw new WoundOperationError("dependencyUndone");
+				if (!await dependencyStands(options?.requires)) throw new WoundOperationError("dependencyUndone");
 				this.items.push(nextWoundRevision(this.head(),{id:"withdrawn-request-"+id+this.items.length,senderId:"gm",operation}));
 			}};
 		actor.token={documentName:"Token",uuid:"Scene.s.Token."+id,actor,name:id};
@@ -291,7 +293,7 @@ function table() {
 		actor.items.push(nextWoundRevision(head,{id:"withdrawn-undo-"+actor.id+actor.items.length,senderId:"gm",operation:{type:"encounter",
 			event:"undo:"+last.revision,revision:last.revision,before:head.state,after:last.before,label:"Undo"}}));
 	};
-	return {gm,player,foe,messages,warnings,dialogs,dice,source,target,button,undo,asGM,reads,baseline,store,
+	return {gm,player,foe,messages,warnings,dialogs,dice,source,target,button,undo,asGM,storage,baseline,store,
 		change:(m,changes,userId)=>asGM(()=>watchExchange(m,changes,userId)),
 		defend:async(card,die,user)=>{
 			game.user=user; dice.push(die); dialogs.push({weapon:"",situation:"0"});
@@ -421,15 +423,15 @@ test("an attack altered or posted again is void, and a deleted parent card canno
 	await assert.rejects(correct(t.source,head,head.history.last),/no confirmed parent/);
 	assert.equal(t.source.head().state.wounds[0],0);
 	// A write still waiting from before the parent was undone is refused by the GM's commit.
-	assert.equal(await dependencyStands(t.source.sent.at(-1).requires,t.reads),false);
+	assert.equal(await dependencyStands(t.source.sent.at(-1).requires),false);
 	assert.equal(await dependencyStands(undefined),true);
-	assert.equal(await dependencyStands({actor:t.target.uuid,event:"attack:nothing",counter:free.id},t.reads),false);
+	assert.equal(await dependencyStands({actor:t.target.uuid,event:"attack:nothing",counter:free.id}),false);
 	// The undo is read from storage, not from this client's copy, which can lag behind it.
-	const lagging=async actor=>({items:actor.items.slice(0,-1),baseline:t.baseline});
-	assert.equal(await dependencyStands(t.source.sent.at(-1).requires,lagging),true,"the same check on a stale copy would pass");
+	t.storage.read=actor=>actor.items.slice(0,-1);
+	assert.equal(await dependencyStands(t.source.sent.at(-1).requires),true,"the same check on a stale copy would pass");
 	// A parent history that cannot be read shows no undo: the request waits, and is not refused for good.
-	const broken=async actor=>({items:actor.items.slice(1),baseline:t.baseline});
-	await assert.rejects(dependencyStands(t.source.sent.at(-1).requires,broken),{code:"dependencyUnreadable"});
+	t.storage.read=actor=>actor.items.slice(1);
+	await assert.rejects(dependencyStands(t.source.sent.at(-1).requires),{code:"dependencyUnreadable"});
 });
 
 test("a second card, a junk card, a card made by update or a flood of cards cannot bring a defence back",async () => {
@@ -923,4 +925,27 @@ test("cards on screen are drawn again when a character changes hands",async () =
 	assert.deepEqual(drawn,[card.id,reply.id]);
 	game.user=t.gm;
 	assert.ok(t.button(card));
+});
+
+test("a deleted attack known only by a withdrawal that was never stored is still reported",async t0 => {
+	const t=table();
+	t0.mock.method(console,"error",()=>{});
+	t0.mock.timers.enable({apis:["setTimeout"]});
+	// Nothing reaches storage. The defence is withdrawn, and another GM is the active one for a while.
+	t.store.failing=true;
+	t.dice.push(40);
+	const card=await t.attack();
+	const reply=await t.defend(card,90,t.foe);
+	t.messages.delete(reply.id);
+	await t.change(reply,null,"foe");
+	game.user=t.gm;
+	game.users.activeGM={id:"other"};
+	ledgerChanged(game.settings.get(null,"exchangeLedger"));
+	game.users.activeGM=t.gm;
+	t.warnings.length=0;
+	// The record of the attack is now only the withdrawal mark, with no copy of the card.
+	t.messages.delete(card.id);
+	await t.change(card,null,"player");
+	assert.match(t.warnings.pop(),/Ann deleted an attack card/);
+	t0.mock.timers.reset();
 });

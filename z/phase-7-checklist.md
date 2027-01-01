@@ -134,6 +134,22 @@ have both; v14 alone covers most risk.
 
 None of this has been run in a live world. Do the first two before anything else: the automated tests have no chat log.
 
+The steps that create, change or delete a wound record "from a player's console" need a modified client.
+The system's own item class refuses those writes on the client that makes them (`_preCreate`,
+`_preUpdate`, `_preDelete` in `module/documents/item.mjs`), so an ordinary call never reaches the server
+or the GM. Those checks run in the caller's browser only (`client/data/client-backend.mjs` in both cores);
+the server allows an owner the write. In the player's console, first remove them, so that core's own
+methods are used:
+
+```js
+const guard = CONFIG.Item.documentClass.prototype;
+for (const method of ["_preCreate", "_preUpdate", "_preDelete"]) delete guard[method];
+```
+
+Then use the normal document calls (`item.delete()`, `actor.deleteEmbeddedDocuments`, `item.update`,
+`actor.createEmbeddedDocuments`). A step that throws "Wound journal revisions…" in the player's console
+has not tested anything. Reload that client afterwards.
+
 - With a GM and two players connected, attack a player's token. The defender must see **Defend** within a moment, without reloading. Repeat with a private GM roll and a blind roll.
 - Post a private GM attack against a player's token, then as GM use Reveal to Everyone on the card. The defender must see **Defend** within a moment, without reloading.
 - Reload the GM in the middle of an exchange. No "combat cards were deleted or changed" warning may appear, and the exchange must still resolve. Repeat with Dice So Nice or another dice module enabled.
