@@ -189,6 +189,8 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				// replaced this save, which is written again. Not without end: the save then fails, and says so.
 				if (crossed === stored || merged.has(crossed)) {
 					if (++again > 5) throw new Error("The biography kept being replaced.");
+					// What a refused write would leave in place, for the check above.
+					stored = crossed;
 					continue;
 				}
 				// Two owners can each save before seeing the other's text. The server keeps

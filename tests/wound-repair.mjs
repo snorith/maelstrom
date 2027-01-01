@@ -457,13 +457,37 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	await service.recordDeleted(own, {}, "player");
 	assert.equal(single.own.has(own.id), false);
 
+	// A kept forgery is later removed by the GM's client. Another item a player makes under its ID has
+	// not been judged: deleted by its author with nothing after it, it stays deleted.
+	const reused = makeActor("Actor.reused");
+	users.activeGM = null;
+	const first = reused.add(record(reused, 5));
+	await service.recordCreated(first, {}, "player");
+	users.activeGM = gm;
+	await service.submitWoundOperation(reused, set(6, 5));
+	const follower2 = Array.from(reused.items).at(-1);
+	// Judged now, and kept: a valid record follows it.
+	await service.recordUpdated(first, { name: "y" }, {}, "player");
+	assert.match(warnings.pop(), /could not be undone|cannot be|check/i);
+	// The GM removes both (as its own removal of a forgery would), and the player makes another under the ID.
+	reused.own.delete(first.id); reused.own.delete(follower2.id);
+	service.recordDeleted(first, {}, "gm"); service.recordDeleted(follower2, {}, "gm");
+	users.activeGM = null;
+	const second = reused.add(first.toObject());
+	await service.recordCreated(second, {}, "player");
+	users.activeGM = gm;
+	reused.own.delete(second.id);
+	await service.recordDeleted(second, {}, "player");
+	assert.equal(reused.own.has(second.id), false, "the mark of an earlier item under this ID does not restore it");
+
 	// An unlinked token's other differences from its actor are written through the token too. Only
 	// items and the stored wound numbers are reported.
 	warnings.length = 0;
 	const onToken = { uuid: "Scene.s.Token.t", actorLink: false, actor: built };
 	for (const changes of [{ delta: { system: { biography: "x" } } }, { delta: { name: "x" } }, { x: 1 }]) service.tokenUpdated(onToken, changes, {}, "player");
 	assert.equal(warnings.length, 0, "an ordinary token edit is not reported as a change to the wound history");
-	for (const changes of [{ delta: { items: [] } }, { delta: { system: { wounds: [] } } }, { delta: { "==system": {} } }, { "==delta": {} }, { delta: null }]) {
+	for (const changes of [{ delta: { items: [] } }, { delta: { system: { wounds: [] } } }, { delta: { "==system": {} } }, { "==delta": {} }, { delta: null },
+		{ delta: { flags: { maelstrom: { woundEpoch: "x" } } } }, { delta: { "-=flags": null } }, { "delta.system.wounds.wounds": [] }, { delta: { "flags.maelstrom.woundEpoch": "x" } }]) {
 		service.tokenUpdated(onToken, changes, {}, "player");
 		assert.match(warnings.pop() ?? "", /cannot be put back automatically/, JSON.stringify(changes));
 	}

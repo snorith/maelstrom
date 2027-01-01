@@ -547,14 +547,16 @@ test("two biographies saved at the same moment are both kept, or the later write
 	}
 	// A text already answered for comes back and replaces this save: X, Y, then X again, or the text
 	// that was there to begin with. It is not asked about again, and the save is written again.
-	for (const [crossing, expected] of [[["X", "Y", "X"], "Y<hr>X<hr>A"], [["old"], "A"]]) {
+	// A refused write of it again is a failed save, not a stored one.
+	for (const [crossing, expected, refused] of [[["X", "Y", "X"], "Y<hr>X<hr>A"], [["old"], "A"], [["X", "Y", "X"], "X", 4]]) {
 		const { sheet: other } = fixture();
 		const sent = [], answers = ["mine", null, null], waiting = [...crossing], errors = [];
 		foundry.applications.api.DialogV2 = { wait: async () => answers.shift() };
 		ui.notifications.error = (text) => errors.push(text);
 		other.actor.system = { biography: "old" };
 		other.actor.update = async ({ system }) => {
-			sent.push(system.biography); other.actor.system.biography = system.biography;
+			if (sent.push(system.biography) === refused) return;
+			other.actor.system.biography = system.biography;
 			// Each of the other owner's saves lands just after this one's write.
 			const text = waiting.shift();
 			if (text === undefined) return;
@@ -568,6 +570,6 @@ test("two biographies saved at the same moment are both kept, or the later write
 		field.value = "A";
 		other._onChangeForm({}, { target: field });
 		for (let turn = 0; turn < 12; turn++) await settle();
-		assert.deepEqual([other.actor.system.biography, errors], [expected, []], `the save is stored after ${crossing.join(", ")}`);
+		assert.deepEqual([other.actor.system.biography, errors.length], [expected, refused ? 1 : 0], `the save is stored after ${crossing.join(", ")}, or reported`);
 	}
 });

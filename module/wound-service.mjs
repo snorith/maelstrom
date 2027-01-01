@@ -393,6 +393,8 @@ export function recordCreated(item, _options, userId) {
 	if (journalEntry(item)) seenRecords.add(key);
 	if (byGM(userId)) return void (witnessed.delete(key), keptForged.delete(key));
 	witnessed.add(key);
+	// Whatever held this ID before, this item has not been judged.
+	keptForged.delete(key);
 	if (journalEntry(item) && isActiveGM()) return undoTamper(item.parent, userId, removeForged(item));
 }
 
@@ -417,10 +419,13 @@ export function recordUpdated(item, changes, _options, userId) {
 const deleted = new Map();
 /** A player deleted a record. Core hands over the deleted item, so it is put back as it was a moment ago. */
 export function recordDeleted(item, _options, userId) {
-	if (!onActor(item) || byGM(userId)) return;
+	if (!onActor(item)) return;
 	const actor = item.parent;
 	// Whether a player made it is settled now: by the time it is judged its ID may hold another item.
-	const forged = witnessed.delete(witnessKey(actor, item.id)), kept = keptForged.delete(witnessKey(actor, item.id));
+	// That it was kept goes with the item whoever removed it, a GM's own removal of a forgery included.
+	const kept = keptForged.delete(witnessKey(actor, item.id));
+	if (byGM(userId)) return;
+	const forged = witnessed.delete(witnessKey(actor, item.id));
 	if (!journalEntry(item) || !isActiveGM()) return;
 	let waiting = deleted.get(actor.uuid);
 	if (!waiting) {
@@ -449,7 +454,9 @@ function restoreDeleted(actor, waiting) {
 			// whole history, which another damaged record would fail whatever is put back.
 			const after = [...sourcesOf(actor, (other) => witnessed.has(key(other))), ...genuine.map(({ item }) => source(item))].map((data) => data.flags?.maelstrom?.woundJournal);
 			const followed = ({ scope, revision }) => after.some((entry) => entry && (entry.scope === scope ? entry.revision > revision : entry.parentScope === scope));
-			const needed = forgeries.filter(({ item, kept }) => kept || followed(journalEntry(item)));
+			// Nor is one needed when the history reads without it: a stray duplicate stays deleted.
+			const readable = forgeries.some(({ kept }) => !kept) && reads(actor, [...sourcesOf(actor), ...genuine.map(({ item }) => source(item))]);
+			const needed = forgeries.filter(({ item, kept }) => kept || !readable && followed(journalEntry(item)));
 			const delta = actor.parent?.delta?.collections.items;
 			for (const { item, forged, kept, userId } of [...genuine, ...needed]) {
 				if (!results.has(userId)) results.set(userId, "tamperRestored");
@@ -493,16 +500,25 @@ export function actorItemsUpdated(actor, changes, _options, userId) {
 
 /** An unlinked token's records can be written through the token. */
 export function tokenUpdated(token, changes, _options, userId) {
-	if (!writesKey(changes, "delta")) return;
+	const written = writtenPaths(changes).filter((path) => path === "delta" || path.startsWith("delta."));
+	if (!written.length) return;
 	if (byGM(userId)) return forgetWitnessed(token.uuid);
 	// A token's other differences from its actor (a biography, an attribute) are written this way too.
-	// Only items and the stored wound numbers bear on the history. A replaced delta shows neither.
-	// A part that is replaced or removed whole (an operator key, or no object) shows nothing of what it held.
-	const part = (data, name) => Object.entries(data ?? {}).filter(([key]) => key.replace(/^(?:==|-=)/, "") === name)
-		.map(([key, value]) => key !== name || value === null || typeof value !== "object" ? null : value);
-	const wounds = part(changes, "delta").some((delta) => !delta || writesKey(delta, "items")
-		|| part(delta, "system").some((system) => !system || writesKey(system, "wounds")));
+	// Only the items, the stored wound numbers and the system's own flags (the repair epoch) bear on the history.
+	const wounds = written.some((path) => ["delta.items", "delta.system.wounds", "delta.flags.maelstrom"]
+		.some((part) => `${part}.`.startsWith(`${path}.`) || path.startsWith(`${part}.`)));
 	if (wounds && isActiveGM() && !token.actorLink && token.actor) warnTamper("tamperUnknown", token.actor, userId);
+}
+
+/**
+ * The paths an update writes. A part replaced or removed whole (an operator key, or no plain object)
+ * is one path: it shows nothing of what it held. Dotted keys are followed too, as another client can send them.
+ */
+function writtenPaths(changes, prefix = "") {
+	return Object.entries(changes ?? {}).flatMap(([key, value]) => {
+		const name = key.replace(/^(?:==|-=)/, ""), path = prefix + name;
+		return key !== name || value === null || typeof value !== "object" || Array.isArray(value) ? [path] : writtenPaths(value, `${path}.`);
+	});
 }
 
 async function receive(message, senderId) {

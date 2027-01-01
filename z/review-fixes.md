@@ -352,7 +352,8 @@ Ten findings, all real.
 - A deleted attack known only by a withdrawal mark (no copy of the card) threw while the warning was
   built. The deleted card is used for the warning.
 - Any write of an unlinked token's delta was reported as a change to the wound history. Only a delta
-  that writes items or `system.wounds`, or replaces a part whole, is reported.
+  that writes items, `system.wounds` or the system's own flags (the repair epoch), or replaces a part
+  that holds them whole, is reported. Dotted keys are followed.
 - The documented syntax loop returned success on a failure (`|| break`). It now runs in a subshell
   and exits 1.
 - The live tamper checks could not reach the GM: the item class refuses those writes on the calling
@@ -364,3 +365,10 @@ Ten findings, all real.
 
 Limit: a never-judged player-made record with nothing but other player-made records after it stays
 deleted when its author deletes it, even if the GM had no chance to look at it.
+
+Codex on those fixes (NOT READY, both fixed): the narrowed token report missed the repair epoch in
+`delta.flags.maelstrom`, and the kept mark outlived a GM's removal of the item, so another item a player
+made under that ID was restored unjudged. The agent relaying it added two: a refused re-write of a
+biography was reported as stored (fixed), and a never-judged stray duplicate was put back although the
+history read without it (fixed: such a record is put back only when the history does not read without it).
+Not verified live: whether a token write made through the synthetic actor reaches `updateToken` at all.
