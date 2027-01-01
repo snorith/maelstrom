@@ -247,6 +247,10 @@ Eight findings, all reproduced and fixed, each with a test that fails on the ear
   the warning follows it, and a refused removal blocks the request (`recordBlocked`). The removal of a
   forged record is verified the same way.
 
+Found by Codex while checking these fixes: a GM window whose write was still being retried could, after
+another GM became the active one, write its older copy over the newer stored record. A window that is not
+the active GM now drops its copy before any write, and when the stored record changes.
+
 Limits left:
 - While the record cannot be stored, players and other GMs work from the stored one. A defence withdrawn
   in that time can still show Defend on a player's client; the active GM's client refuses the second roll,

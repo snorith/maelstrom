@@ -43,8 +43,8 @@ test("targeted chat, owner defence, GM confirmation and no double application",a
 			messages.set(m.id,m);
 			const user=game.user;
 			game.user=gm;
-			try { recordExchange(m,m.author.id); } finally { game.user=user; }
-			await new Promise(setImmediate);
+			// The GM's client also stores the record.
+			try { recordExchange(m,m.author.id); await new Promise(setImmediate); } finally { game.user=user; }
 			return m;
 		}
 	};
@@ -725,4 +725,28 @@ test("a correction is refused for an attack that no longer matches its record",a
 	await assert.rejects(correct(t.target,head,head.history.last),/Make a fresh attack/);
 	assert.equal(t.dialogs.length,0);
 	assert.equal(t.target.head().state.wounds[0],0);
+});
+
+test("a GM that stops being the active one does not write its older record over the new one's",async t0 => {
+	const t=table();
+	t0.mock.method(console,"error",()=>{});
+	t0.mock.timers.enable({apis:["setTimeout"]});
+	t.dice.push(40);
+	const card=await t.attack();
+	t.store.failing=true;
+	await t.defend(card,90,t.foe);
+	// Another GM takes over and stores a newer record while this one's write is still being retried.
+	game.user=t.gm;
+	game.users.activeGM={id:"other"};
+	t.store.failing=false;
+	const newer={...game.settings.get(null,"exchangeLedger"),later:{print:"x"}};
+	await game.settings.set(null,"exchangeLedger",newer);
+	t0.mock.timers.tick(30000);
+	for (let turn=0; turn<5; turn++) await Promise.resolve();
+	assert.deepEqual(game.settings.get(null,"exchangeLedger"),newer,"the stored record is the new active GM's");
+	// Active again, it works from what is stored.
+	game.users.activeGM=t.gm;
+	await t.change({id:"later"},{blind:true},"gm");
+	assert.ok(game.settings.get(null,"exchangeLedger").later,"and does not build on its old copy");
+	t0.mock.timers.reset();
 });

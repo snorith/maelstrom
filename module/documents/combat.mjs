@@ -84,11 +84,13 @@ const isStored = value => JSON.stringify(game.settings.get(SYSTEM_ID,LEDGER) ?? 
 async function storeLedger() {
 	ledgerQueued = false;
 	clearTimeout(ledgerTimer);
+	// Another GM keeps the record now, from what is stored: this copy is older and must not replace it.
+	if (!isActiveGM()) return void (ledger = undefined);
 	const value = ledger;
 	if (!value) return;
 	try {
 		if (raised > storedFloor()) await game.settings.set(SYSTEM_ID,FLOOR,raised);
-		await game.settings.set(SYSTEM_ID,LEDGER,value);
+		if (isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
 	} catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
 	// A later change has queued its own write.
 	if (ledger !== value) return;
@@ -97,7 +99,6 @@ async function storeLedger() {
 		ledgerTries = 0;
 		return;
 	}
-	// Another GM keeps the record now, from what is stored.
 	if (!isActiveGM()) return void (ledger = undefined);
 	if (++ledgerTries === LEDGER_WARN) ui.notifications.error(game.i18n.localize("MAELSTROM.combat.ledgerNotStored"),{permanent:true});
 	// It stops trying after a while, and starts again with the next card.
@@ -558,6 +559,8 @@ export function auditExchanges() {
 // and the card was last drawn against the old record.
 const redrawn = new Map();
 export function ledgerChanged(value) {
+	// A window that is no longer the active GM reads what the active one stored, not its own unsent copy.
+	if (ledger && !isActiveGM()) ledger = undefined;
 	for (const [id,entry] of Object.entries(value ?? {})) {
 		const state = JSON.stringify(entry);
 		if (!entry || redrawn.get(id) === state) continue;

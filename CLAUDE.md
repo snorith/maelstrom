@@ -117,7 +117,8 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   An attack with no record cannot be defended or resolved at all, and every client
   compares the card with its record again whenever it is used, Correction included. The GM's
   working copy of the record is kept until the stored setting is seen to match it; a refused
-  or failed write is tried again. An evicted record is
+  or failed write is tried again. A window that stops being the active GM drops its copy and
+  never writes it. An evicted record is
   kept as spent, and when spent records are forgotten the `exchangeFloor` setting keeps
   the server's creation time of the newest one: no older attack is learnt again. A lost
   record must never be worth anything to a player. The record is not private storage:
