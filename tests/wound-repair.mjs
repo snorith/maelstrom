@@ -480,14 +480,36 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	await service.recordDeleted(second, {}, "player");
 	assert.equal(reused.own.has(second.id), false, "the mark of an earlier item under this ID does not restore it");
 
+	// A stray copy of an old record that no GM was active to judge. Records that are not a player's
+	// follow it, but the history reads without it, so it stays deleted when its author deletes it.
+	const spare = makeActor("Actor.spare");
+	await service.submitWoundOperation(spare, set(2, 0));
+	await service.submitWoundOperation(spare, set(9, 2));
+	users.activeGM = null;
+	const copy = structuredClone(Array.from(spare.items)[0].toObject());
+	copy._id = "madeupid00000001";
+	const stray = spare.add(copy);
+	await service.recordCreated(stray, {}, "player");
+	users.activeGM = gm;
+	assert.equal(service.woundStatus(spare), "invalidJournal");
+	spare.own.delete(stray.id);
+	await service.recordDeleted(stray, {}, "player");
+	assert.equal(spare.own.has(stray.id), false, "a stray duplicate is not put back into a history that reads without it");
+	assert.equal(service.woundStatus(spare), "ready");
+	class Operator {}
+
 	// An unlinked token's other differences from its actor are written through the token too. Only
 	// items and the stored wound numbers are reported.
 	warnings.length = 0;
 	const onToken = { uuid: "Scene.s.Token.t", actorLink: false, actor: built };
-	for (const changes of [{ delta: { system: { biography: "x" } } }, { delta: { name: "x" } }, { x: 1 }]) service.tokenUpdated(onToken, changes, {}, "player");
+	for (const changes of [{ delta: { system: { biography: "x" } } }, { delta: { name: "x" } }, { x: 1 }, { delta: { itemsX: 1 } },
+		{ delta: { system: { woundsOld: 1 } } }, { "delta.system.-=biography": null }, { delta: { flags: { other: { a: 1 } } } }]) service.tokenUpdated(onToken, changes, {}, "player");
 	assert.equal(warnings.length, 0, "an ordinary token edit is not reported as a change to the wound history");
 	for (const changes of [{ delta: { items: [] } }, { delta: { system: { wounds: [] } } }, { delta: { "==system": {} } }, { "==delta": {} }, { delta: null },
-		{ delta: { flags: { maelstrom: { woundEpoch: "x" } } } }, { delta: { "-=flags": null } }, { "delta.system.wounds.wounds": [] }, { delta: { "flags.maelstrom.woundEpoch": "x" } }]) {
+		{ delta: { flags: { maelstrom: { woundEpoch: "x" } } } }, { delta: { "-=flags": null } }, { "delta.system.wounds.wounds": [] }, { delta: { "flags.maelstrom.woundEpoch": "x" } },
+		// An operator inside a dotted key, and Foundry 14's operator objects in place of operator keys.
+		{ delta: { "flags.-=maelstrom": null } }, { "delta.-=flags": null }, { "delta.==system": {} }, { "delta.flags.maelstrom.-=woundEpoch": null },
+		{ delta: { flags: { maelstrom: { woundEpoch: new Operator() } } } }, { delta: { flags: new Operator() } }, { delta: { items: new Operator() } }, { delta: new Operator() }]) {
 		service.tokenUpdated(onToken, changes, {}, "player");
 		assert.match(warnings.pop() ?? "", /cannot be put back automatically/, JSON.stringify(changes));
 	}

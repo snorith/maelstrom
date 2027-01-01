@@ -511,13 +511,23 @@ export function tokenUpdated(token, changes, _options, userId) {
 }
 
 /**
- * The paths an update writes. A part replaced or removed whole (an operator key, or no plain object)
- * is one path: it shows nothing of what it held. Dotted keys are followed too, as another client can send them.
+ * The paths an update writes. A part replaced or removed whole is one path, since it shows nothing of
+ * what it held: an operator key (Foundry 13), an operator object (Foundry 14 hands the hook those in
+ * place of the keys), or anything else that is not a plain object. Dotted keys are followed, each
+ * segment with its own operator, as another client can send them.
  */
 function writtenPaths(changes, prefix = "") {
 	return Object.entries(changes ?? {}).flatMap(([key, value]) => {
-		const name = key.replace(/^(?:==|-=)/, ""), path = prefix + name;
-		return key !== name || value === null || typeof value !== "object" || Array.isArray(value) ? [path] : writtenPaths(value, `${path}.`);
+		const names = [];
+		let whole = false;
+		for (const segment of key.split(".")) {
+			const name = segment.replace(/^(?:==|-=)/, "");
+			names.push(name);
+			if ((whole = name !== segment)) break;
+		}
+		const path = prefix + names.join(".");
+		const plain = !!value && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+		return whole || !plain ? [path] : writtenPaths(value, `${path}.`);
 	});
 }
 
