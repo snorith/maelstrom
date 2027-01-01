@@ -121,11 +121,11 @@ async function storeLedger() {
 	// Active again: the withdrawals that were never stored are stored now.
 	if (!ledger && unsent.size) ledger = records();
 	const value = ledger;
-	// The boundary can move with no record to store: the audit raises it past old attacks.
 	if (!value && raised <= storedFloor()) return;
 	try {
 		if (raised > storedFloor()) await game.settings.set(SYSTEM_ID,FLOOR,raised);
-		if (value && isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
+		// Nothing is sent when the audit arrives at the record that is already stored.
+		if (value && !isStored(value) && isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
 	} catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
 	// A later change has queued its own write.
 	if (ledger !== value) return;
@@ -587,10 +587,13 @@ export function auditExchanges() {
 	}
 	// Only recent cards: an old attack that was dropped is not learnt again. The older ones are
 	// recorded as spent, by ID, or an update of one would later be taken for a card that became usable.
-	// They go in ahead of the rest, so that when there are too many the oldest are the ones forgotten.
+	// They go in ahead of the rest, oldest first, so that when there are too many the oldest are the
+	// ones forgotten. Oldest by the server's creation time: the chat log is in the order of a time the
+	// author supplies, and a new card placed among the old ones must not be the one that moves the boundary.
 	const attacks = Array.from(game.messages.values()).filter(message => stageOf(message) === "attack");
 	const known = records();
-	const old = attacks.slice(0,-LEDGER_SIZE).filter(message => known[message.id] === undefined).map(message => [message.id,0]);
+	const old = attacks.slice(0,-LEDGER_SIZE).filter(message => known[message.id] === undefined)
+		.sort((a,b) => createdAt(a) - createdAt(b)).map(message => [message.id,0]);
 	if (old.length) settle({...Object.fromEntries(old),...known});
 	attacks.slice(-LEDGER_SIZE).forEach(message => learnAttack(message));
 	if (count) ui.notifications.warn(game.i18n.format("MAELSTROM.combat.cardWithdrawn.offline",{count}),{permanent:true});

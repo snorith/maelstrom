@@ -807,9 +807,10 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	tie.dice.push(40);
 	const oldest=await tie.attack();
 	delete oldest._stats;
-	for (let i=0;i<300;i++) { tie.dice.push(50); await tie.attack(); }
+	for (let i=0;i<301;i++) { tie.dice.push(50); await tie.attack(); }
+	// The second card is also older than the audit reads, and the newest card shares its millisecond.
 	const all=Array.from(tie.messages.values());
-	all.at(-1)._stats.createdTime=all.at(1)._stats.createdTime=all.at(-2)._stats.createdTime;
+	all.at(-1)._stats.createdTime=all.at(1)._stats.createdTime;
 	tie.gm.away=false;
 	await tie.asGM(auditExchanges);
 	game.user=tie.foe;
@@ -818,4 +819,26 @@ test("attacks older than the audit looks at cannot be learnt later through an up
 	await tie.change(oldest,{flags:{other:{x:1}}},"player");
 	game.user=tie.foe;
 	assert.equal(tie.button(oldest),undefined);
+
+	// More old attacks than the spent records hold. A player gives a new card an old chat time, so it
+	// sorts among the oldest: it is not the one forgotten, and the boundary does not pass the waiting attacks.
+	const many=table();
+	many.gm.away=true;
+	for (let i=0;i<2320;i++) { many.dice.push(50); await many.attack(); }
+	const cards=Array.from(many.messages.values());
+	const fresh=cards.pop(), waiting=cards.at(-1);
+	many.messages.clear();
+	for (const m of [fresh,...cards]) many.messages.set(m.id,m);
+	many.gm.away=false;
+	await many.asGM(auditExchanges);
+	assert.ok(game.settings.get(null,"exchangeFloor") < waiting._stats.createdTime);
+	assert.equal(game.settings.get(null,"exchangeLedger")[fresh.id],0,"the misplaced card is spent, not forgotten");
+	game.user=many.foe;
+	assert.ok(many.button(waiting),"an attack waiting for the GM is still learnt");
+	// A second audit finds the same record and sends nothing.
+	let writes=0;
+	const set=game.settings.set;
+	game.settings.set=async(...args)=>{ writes++; return set(...args); };
+	await many.asGM(auditExchanges);
+	assert.equal(writes,0);
 });

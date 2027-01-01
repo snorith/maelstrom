@@ -266,7 +266,11 @@ Two further outside findings, both fixed with tests:
   posted. A first version moved `exchangeFloor` past them instead: Codex found that an attack waiting for
   a GM in the same millisecond was then never learnt, and that Foundry 14 gives an old card a creation
   time when it is updated. With more than 2,300 attack cards the oldest are still covered only by the
-  boundary in time.
+  boundary in time. They are chosen by the server's creation time, not by their place in the chat log,
+  which follows a time the author supplies (Codex, round 4): a new card placed among the old ones is
+  recorded as spent and does not move the boundary. A card with no creation time at all that is among
+  those forgotten could still be learnt after an update on Foundry 14; attack cards have only ever been
+  made on cores that stamp one.
 
 Limits left:
 - A setting write already on its way when another GM becomes the active one can land after that GM's
