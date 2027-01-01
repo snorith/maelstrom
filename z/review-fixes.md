@@ -276,8 +276,9 @@ Two further outside findings, both fixed with tests:
 Found by the in-session advisor before the pull request was marked ready: a token repaired before, whose
 own history breaks again, got its stored numbers without the warning that they are stored numbers. Fixed.
 
-Limits left (the first four need a GM's settings write to fail or a GM handoff, which a player cannot
-cause; they are not availability-only):
+Limits left. Three are not availability-only: the write already on its way, the record that cannot be
+stored, and the defence that qualifies again. Each needs a GM's settings write to fail, a GM handoff or a
+GM's change of ownership, none of which a player can cause.
 - The record is bounded, so it can be flooded. An attack posted while no GM is connected is not learnt if
   300 or more attack cards are created at or after its own creation time before a GM returns; it has to be made again. Nothing is
   gained by the flood, and the cards that did it are in the log under their author's name.
