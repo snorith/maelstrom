@@ -80,10 +80,10 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   Players own their characters, so the server lets them create, change and delete
   these records (the item class refuses them only on the client that calls it). The same holds
   for the stored wound numbers and the repair epoch: a player's write of the numbers on a character
-  with a history, or of the epoch on any, is reported from `updateActor` (a token's arrives there through
+  with a history, or change of the epoch on any, is reported from `updateActor` (a token's arrives there through
   its synthetic actor). The epoch is compared with the one last seen, since a whole replacement of the
   flags shows nothing of what it drops. A player-made copy under an ID of a token's base actor is
-  discarded, not deleted: deleting it leaves the base record deleted for the token. The active GM always warns, naming the user. It removes a record it
+  discarded, not deleted, and never kept: deleting it leaves the base record deleted for the token. The active GM always warns, naming the user. It removes a record it
   saw a player create (unless valid records were since built on it) and recreates
   a record at the moment a player deletes it, from the deleted document. A rewritten record is only reported. Never restore from a
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it

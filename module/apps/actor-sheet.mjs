@@ -214,8 +214,9 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				// What Keep Both kept earlier stays kept, unless the newer text already holds it. Use Mine
 				// refuses the text it was asked about, not what was accepted before: else the result would
 				// depend on whether the other save landed before this one's write or after it.
-				const earlier = (biography.before ?? "").replace(/<hr>$/, "");
-				if (earlier && !kept.includes(earlier)) kept = kept ? `${kept}<hr>${earlier}` : earlier;
+				// Whole texts are compared: one that merely contains an earlier one is another text.
+				const held = new Set(kept.split("<hr>"));
+				kept = joined([kept, ...(biography.before ?? "").split("<hr>").filter((part) => !held.has(part))]);
 				for (const other of [...crossed, now]) merged.add(other);
 				// Nothing precedes this user's text when what was kept is empty.
 				biography.before = kept ? `${kept}<hr>` : "";

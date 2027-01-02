@@ -714,6 +714,13 @@ test("a token's deleted or changed copy of a base record is restored, by the hoo
 	assert.equal(token.items.get(newest.id), newest, "the base actor's record shows through again");
 	assert.equal(state(token).wounds[0], 4);
 	assert.equal(token.own.size, 0);
+	// A copy of an older base record: without it the token's history has a gap, since the copy hides
+	// the base actor's record. That is no reason to keep it.
+	const [, inner] = Array.from(base.items);
+	await service.recordCreated(token.add(inner.toObject()), {}, "player");
+	assert.match(warnings.pop(), /has been removed/);
+	assert.equal(token.items.get(inner.id), inner);
+	assert.equal(token.own.size, 0);
 	// The base record is deleted through the token and a forgery planted under its ID before the
 	// deletion is judged. The forgery goes, and nothing is created over the base actor's record.
 	token.drop(newest.id);

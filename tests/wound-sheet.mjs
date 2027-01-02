@@ -470,7 +470,7 @@ test("two biographies saved at the same moment are both kept, or the later write
 	crossing = "theirs 3";
 	foundry.applications.api.DialogV2 = { wait: async () => { asked++; sheet.actor.system.biography = "late"; return answer; } };
 	await save("mine 2b");
-	assert.equal(updates.at(-1), "theirs 3<hr>late<hr>mine 2b");
+	assert.equal(updates.at(-1), "theirs 3<hr>late<hr>theirs<hr>mine 2b");
 	foundry.applications.api.DialogV2 = { wait: async () => { asked++; return answer; } };
 	answer = "mine"; asked = 2;
 	await save("mine 2");
@@ -482,7 +482,7 @@ test("two biographies saved at the same moment are both kept, or the later write
 	};
 	await save("mine 3");
 	assert.equal(asked, 2);
-	assert.equal(updates.at(-1), "theirs 3<hr>late<hr>mine 3");
+	assert.equal(updates.at(-1), "theirs 3<hr>late<hr>theirs<hr>mine 3");
 	// Two more saves cross this one, one after the other. Keeping both twice keeps all of them.
 	const crossings = ["B", "C"];
 	sheet.actor.update = async ({ system }) => {
@@ -496,12 +496,12 @@ test("two biographies saved at the same moment are both kept, or the later write
 	answer = null;
 	await save("mine 4"); await settle(); await settle();
 	assert.equal(asked, 4);
-	assert.deepEqual(updates.slice(-3), ["theirs 3<hr>late<hr>mine 4", "B<hr>theirs 3<hr>late<hr>mine 4", "C<hr>B<hr>theirs 3<hr>late<hr>mine 4"],
+	assert.deepEqual(updates.slice(-3), ["theirs 3<hr>late<hr>theirs<hr>mine 4", "B<hr>theirs 3<hr>late<hr>theirs<hr>mine 4", "C<hr>B<hr>theirs 3<hr>late<hr>theirs<hr>mine 4"],
 		"the text kept at the first question is not dropped at the second");
 	// A later text that already holds what was kept is not joined to it a second time.
-	crossings.push("B2", "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late");
+	crossings.push("B2", "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late<hr>theirs");
 	await save("mine 5"); await settle(); await settle();
-	assert.equal(updates.at(-1), "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late<hr>mine 5");
+	assert.equal(updates.at(-1), "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late<hr>theirs<hr>mine 5");
 	// The other owner's save lands last, and this user chooses their own text: only that is stored.
 	sheet.actor.update = async ({ system }) => {
 		updates.push(system.biography); sheet.actor.system.biography = system.biography;
@@ -514,7 +514,7 @@ test("two biographies saved at the same moment are both kept, or the later write
 	crossings.push("theirs last");
 	answer = "mine";
 	await save("mine 6"); await settle();
-	assert.equal(sheet.actor.system.biography, "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late<hr>mine 6",
+	assert.equal(sheet.actor.system.biography, "B2 and more<hr>B2<hr>C<hr>B<hr>theirs 3<hr>late<hr>theirs<hr>mine 6",
 		"Use Mine refuses the text it was asked about, and keeps what was accepted before");
 	// Keep Both for one crossing save, then Use Mine for the next. Whether that second save lands before
 	// this one's write or after it, the first choice stands.
@@ -610,6 +610,8 @@ test("every biography saved by someone else during a write or an open question i
 	// One text already answered for and one new: only the new one is asked about.
 	assert.deepEqual(await run({ rounds: [["X"], ["X", "Z"]], answers: ["mine", null, null] }), ["Z<hr>X<hr>A", 3]);
 	assert.deepEqual(await run({ rounds: [["X"], ["X", "Z"]], answers: ["mine", null, "mine"] }), ["X<hr>A", 3]);
+	// A later text that merely contains one kept earlier does not stand in for it.
+	assert.deepEqual(await run({ rounds: [["B"], ["Bob"]], answers: ["mine", null, null] }), ["Bob<hr>B<hr>A", 3]);
 	// Someone saves while the question about the text found on opening is still open.
 	assert.deepEqual(await run({ answers: [null], during: "C" }), ["old<hr>C<hr>A", 1], "Keep Both keeps the text asked about and the one saved since");
 	assert.deepEqual(await run({ answers: ["mine"], during: "C" }), ["C<hr>A", 1], "Use Mine does not overwrite a text this user never saw");

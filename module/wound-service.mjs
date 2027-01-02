@@ -369,8 +369,9 @@ function reads(actor, sources) {
  * Remove a player-made item. Under an ID of a token's base actor it is a copy that hides the base
  * actor's record: deleting it alone would leave the record deleted for the token.
  */
+const ofBase = (actor, id) => !!actor.parent?.baseActor?.items.has(id);
 async function clearForged(actor, id) {
-	if (!actor.parent?.baseActor?.items.has(id)) return removeItem(actor, id, repairing());
+	if (!ofBase(actor, id)) return removeItem(actor, id, repairing());
 	await discardCopies(actor, [id]);
 	// What the ID holds now is the base actor's record, which no player made.
 	witnessed.delete(witnessKey(actor, id));
@@ -388,6 +389,12 @@ const removeForged = (item) => async () => {
 	// Its content may have been stripped while this waited: then it is no longer a record.
 	const record = journalEntry(item);
 	if (!record) return null;
+	// A copy over a base actor's record is never kept, whatever reads with it: the history without
+	// it is the one with the base actor's record, which the copy hides from the test below.
+	if (ofBase(actor, item.id)) {
+		await clearForged(actor, item.id);
+		return "tamperRemoved";
+	}
 	// Already judged: valid records were built on it. Damage elsewhere since must not undo that.
 	if (keptForged.has(witnessKey(actor, item.id))) return "tamperKept";
 	const { scope, revision } = record;

@@ -428,3 +428,11 @@ Limits:
   the audit still learns it as a new attack.
 - A defence whose target token cannot be found at that moment is still not recorded.
 - The epoch comparison is per client and starts at world load or at the actor's first update seen.
+
+Codex on `99fc683` (NOT READY, two P2, both fixed; it ran the tests, 151 pass on both cores): a copy
+over a base actor's record could be kept and so never discarded. The agent relaying it found the
+stronger form: a copy of an older base record was kept on first sight, because the history without it
+has a gap (the copy hides the base record). Such a copy is now discarded before it is judged. And an
+earlier kept biography was dropped when a later text merely contained it as a substring: whole texts
+are compared now. Codex's look at the epoch comparison was shallow (the relay's assessment): stale
+values from an update that fires no hook on this client were not examined.
