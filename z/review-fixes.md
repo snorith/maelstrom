@@ -516,3 +516,25 @@ Two lists, nine findings. All real, all fixed.
 Limits: that core hands a custom update option back to every client's hook was not run live. The
 stripped-copy and malformed-dependency cases share a test with an earlier assertion, so they were not
 seen failing on their own.
+
+Codex on this round (`gpt-6-luna`, read-only, three runs, all `CODEX_STATUS=ok`):
+
+1. On `975e8b1`: READY, no findings. It ran the tests (160 on both cores) but read the combat and
+   repair-plan changes only as diff hunks and tried no biography sequence. Not counted. The agent
+   relaying it saw that a biography write refused while another owner's save arrived was still
+   remembered as this editor's own: fixed in `19d9ef2` (only a write seen in storage counts).
+2. On `19d9ef2`, limited to the reassigned defence, the repair plan and the biography: READY, no
+   findings. It read the named functions whole and the core client backends (an unknown update option
+   reaches `updateActor` hooks on the sender and on others, both cores), and ran the tests. It wrote
+   no reproduction.
+3. Asked only to run reproductions: NOT READY, with no finding. It ran one script for the repair
+   plan (four kinds of named parent, five sets of stored numbers, first or later record broken) and
+   stopped; its verdict says the pass was partial. The results agree with the intended rule.
+
+Not run by anyone: a sequence for the reassigned defence or the biography beyond the tests here.
+
+Limit, stated here for the first time though always true: the record stops a card being rolled
+again, not a first roll being chosen. Foundry rolls dice on the author's client, so a player at the
+console can post a card with any roll. A spare defence card posted against an attack that already
+has its defence and then pointed at an undefended attack is recorded there: the same thing by
+another route (raised by the relaying agent, not run).
