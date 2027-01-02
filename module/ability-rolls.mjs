@@ -155,7 +155,10 @@ async function createHotbarMacro(spec, slot) {
 	else name = game.i18n.localize("MAELSTROM.attribute.detail." + spec.key);
 	if (!name) return ui.notifications.warn(game.i18n.localize("MAELSTROM.check.hotbar.invalid"));
 	const flag = hotbarKey(spec);
-	const macro = game.macros.find((m) => m.isOwner && m.getFlag(SYSTEM_ID, "hotbar") === flag)
+	// A GM owns every macro, a player's included, and anyone can set this flag:
+	// reuse only this user's own macro, and only while it is still the generated script.
+	const macro = game.macros.find((m) => m.author?.id === game.user.id && m.type === "script"
+		&& m.command === command && m.getFlag(SYSTEM_ID, "hotbar") === flag)
 		?? await Macro.create({
 			name: actor.name + ": " + name, type: "script", img: "icons/svg/d20-grey.svg", command,
 			flags: { [SYSTEM_ID]: { hotbar: flag } }

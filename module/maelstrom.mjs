@@ -12,7 +12,7 @@
  * Software License: The MIT License (MIT)
  */
 
-import { correct, renderExchange } from "./documents/combat.mjs";
+import { correct, renderExchange, recordExchange, watchExchange, auditExchanges, ledgerChanged, ownershipChanged } from "./documents/combat.mjs";
 import { manage } from "./apps/recovery.mjs";
 import { registerRoundTracking, seedRounds, notifyStatus } from "./recovery-service.mjs";
 import { openCombat } from "./apps/combat-desk.mjs";
@@ -21,7 +21,7 @@ import { CharacterData } from "./data/character-data.mjs";
 import { AbilityData } from "./data/ability-data.mjs";
 import { WeaponData } from "./data/weapon-data.mjs";
 import { EquipmentData } from "./data/equipment-data.mjs";
-import { registerWoundService, rejectForeignRevision } from "./wound-service.mjs";
+import { registerWoundService, forgetWitnessed, noteRecords, recordCreated, recordUpdated, recordDeleted, actorItemsUpdated, tokenUpdated } from "./wound-service.mjs";
 import { registerMigrationSetting, migrateWorld } from "./migrations.mjs";
 import { MaelstromActor } from "./documents/actor.mjs";
 import { MaelstromItem } from "./documents/item.mjs";
@@ -56,9 +56,21 @@ Hooks.once("init", () => {
 	Object.assign(game.maelstrom, { openCombat, attack: (actor, item, counter) => actor.rollAttack(item, counter), correct, manage });
 	registerAbilityRolls();
 	Hooks.on("renderChatMessageHTML", renderExchange);
+	// The active GM can change without a reload.
+	Hooks.on("userConnected", () => auditExchanges());
+	Hooks.on("createChatMessage", (message, options, userId) => recordExchange(message, userId, options));
+	Hooks.on("updateChatMessage", (message, changes, _options, userId) => watchExchange(message, changes, userId));
+	Hooks.on("deleteChatMessage", (message, _options, userId) => watchExchange(message, null, userId));
 	registerRoundTracking();
 	Hooks.on("createItem", notifyStatus);
-	Hooks.on("createItem", rejectForeignRevision);
+	Hooks.on("createItem", recordCreated);
+	Hooks.on("updateItem", recordUpdated);
+	Hooks.on("deleteItem", recordDeleted);
+	Hooks.on("updateActor", actorItemsUpdated);
+	Hooks.on("updateActor", ownershipChanged);
+	Hooks.on("updateToken", tokenUpdated);
+	Hooks.on("createActor", (actor) => noteRecords(actor));
+	for (const type of ["Actor", "Token", "Scene"]) Hooks.on(`delete${type}`, (document) => forgetWitnessed(document.uuid));
 
 	const { Actors, Items } = foundry.documents.collections;
 	Actors.registerSheet(SYSTEM_ID, MaelstromCharacterSheet, {
@@ -79,14 +91,19 @@ Hooks.once("init", () => {
 });
 
 function registerSystemSettings() {
+	// The active GM's record of combat cards as they were posted: see documents/combat.mjs.
+	game.settings.register(SYSTEM_ID, "exchangeLedger", {
+		scope: "world", config: false, type: Object, default: {}, onChange: ledgerChanged
+	});
+	game.settings.register(SYSTEM_ID, "exchangeFloor", { scope: "world", config: false, type: Number, default: 0 });
 	game.settings.register(SYSTEM_ID, "autoRounds", {
 		name: "MAELSTROM.settings.autoRounds.name",
 		hint: "MAELSTROM.settings.autoRounds.hint",
 		scope: "world", config: true, type: Boolean, default: false
 	});
 	game.settings.register(SYSTEM_ID, "characterSheet", {
-		name: "MAELSTROM.settings.characterSheet.name",
-		hint: "MAELSTROM.settings.characterSheet.hint",
+		name: "MAELSTROM.settings.edition.name",
+		hint: "MAELSTROM.settings.edition.hint",
 		scope: "world",
 		config: true,
 		type: Number,
@@ -120,5 +137,7 @@ function registerSystemSettings() {
 Hooks.once("ready", () => {
 	registerWoundService();
 	seedRounds();
+	for (const actor of game.actors) noteRecords(actor);
+	auditExchanges();
 	return migrateWorld();
 });

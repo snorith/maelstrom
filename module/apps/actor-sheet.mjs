@@ -10,13 +10,18 @@ import {
 	pendingWoundOperation, woundErrorText, untilDisconnect
 } from "../wound-service.mjs";
 
+import { UnsavedTextMixin } from "./unsaved-text.mjs";
+
 const { HandlebarsApplicationMixin } = foundry.applications.api;
 const { ActorSheetV2 } = foundry.applications.sheets;
 
 /** The number an input was rendered with, whatever has been typed since. */
 const storedNumber = (input) => input.defaultValue === "" ? null : Number(input.defaultValue);
 
-export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorSheetV2) {
+// Marks this window's own writes in the options core hands back with each update.
+const TAB = Math.random().toString(36).slice(2);
+
+export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicationMixin(ActorSheetV2)) {
 	static DEFAULT_OPTIONS = {
 		classes: ["maelstrom", "sheet", "actor"],
 		position: { width: 925, height: 1000 },
@@ -45,10 +50,6 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	#woundResultHook;
 	#pendingWoundEdit;
 	#submittingDrafts = new WeakSet();
-	/** Other fields typed into but not yet submitted. */
-	#unsaved = new Set();
-	/** Our own change events, with the one field each may submit. */
-	#fieldEvents = new WeakMap();
 	/**
 	 * The biography saves on its own, never with the form. `drawn` is the stored
 	 * text the editor was given, and `opened` is the editor's own version of it.
@@ -110,7 +111,7 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 				if (part.dataset.applicationPart !== "header") part.remove();
 			}
 		}
-		this.#submitUnfocused();
+		this._submitUnfocused();
 	}
 
 	/* -------------------------------------------- */
@@ -150,14 +151,6 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 
 	async _onFirstRender(context, options) {
 		await super._onFirstRender(context, options);
-		this.element.addEventListener("input", ({ target }) => {
-			if (!MaelstromCharacterSheet.#isTextField(target)) return;
-			// Text typed back to the stored value must not later overwrite someone else's edit.
-			if (target.value === target.defaultValue && !target.validity?.badInput) this.#unsaved.delete(target.name);
-			else this.#unsaved.add(target.name);
-		});
-		// A restored value need not produce a native change event when focus leaves.
-		this.element.addEventListener("focusout", ({ target }) => this.#submitField(target));
 		// Editor events. Core's open event does not bubble.
 		this.element.addEventListener("open", ({ target }) => {
 			const { unsent } = this.#biography;
@@ -181,15 +174,68 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		const save = async () => {
 			await earlier?.catch(() => {});
 			let stored = this.actor.system.biography;
-			if (stored !== biography.drawn && stored !== text) {
-				const replace = await this.#replaceBiography();
-				stored = this.actor.system.biography;
-				biography.before = replace ? "" : `${stored}<hr>`;
+			// Whole texts already offered to this user. A shorter text is not "contained" in a longer one:
+			// it may be the other owner's deletion.
+			const merged = new Set();
+			// What was kept is a list of whole texts, written before this user's with a rule between them.
+			const before = () => (biography.kept ?? []).map((kept) => `${kept}<hr>`).join("");
+			// Whether a text holds another whole, between rules: the other owner may have saved on top of it.
+			const holds = (whole, part) => `<hr>${whole}<hr>`.includes(`<hr>${part}<hr>`);
+			// What Keep Both kept earlier stays kept, unless a newer text already holds it whole. Use Mine
+			// refuses the text it was asked about, not what was accepted before: else the result would
+			// depend on whether the other save landed before this one's write or after it.
+			// A text that merely contains an earlier one within its words is another text.
+			const keep = (texts) => {
+				const earlier = (biography.kept ?? []).filter((part) => !texts.some((whole) => holds(whole, part)));
+				biography.kept = [...texts, ...earlier];
+			};
+			// The texts of one answer, each once, without those another of them already holds whole.
+			const distinct = (texts) => [...new Set(texts)].filter((part, _index, all) => part && !all.some((whole) => whole !== part && holds(whole, part)));
+			// What this editor last stored itself is not someone else's text: a save that failed after an
+			// earlier write of its own is tried again with what it had kept.
+			if (stored !== biography.drawn && stored !== text && stored !== biography.wrote) {
+				const [replace, during] = await this.#crossing(() => this.#replaceBiography());
+				// Others may have saved while the question was open, more than once. Use Mine refuses the text it
+				// was asked about, not those saved since, which this user has not seen; Keep Both keeps each.
+				const now = this.actor.system.biography;
+				// The stored text found when a save begins has succeeded everything stored before it, what an
+				// earlier save of this editor kept included: the answer about it decides that too. The same
+				// text can be asked about again after a save that failed, and refused the second time.
+				biography.kept = distinct([...(replace ? [] : [stored]), ...[...during, now].filter((other) => other !== stored)]);
+				for (const other of [stored, ...during, now]) merged.add(other);
+				stored = now;
 			}
-			const saved = (biography.before ?? "") + text;
-			await untilDisconnect(() => this.actor.update({ system: { biography: saved } }));
-			// Core also returns normally when a hook refuses the update.
-			if (saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
+			for (let again = 0;;) {
+				const saved = before() + text;
+				const crossed = await this.#storeBiography(saved);
+				// Core also returns normally when a hook refuses the update.
+				if (!crossed.length && saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
+				// Only a write seen in storage: one that was refused while someone else's save arrived is not this editor's.
+				if (this.actor.system.biography === saved) biography.wrote = saved;
+				// Those this user has not answered for yet. Several owners can save during one write.
+				const fresh = crossed.filter((other) => other !== saved && other !== stored && !merged.has(other));
+				const last = crossed.at(-1);
+				if (!fresh.length) {
+					if (!crossed.length || last === saved) break;
+					// A text this user has already answered for is not asked about again, but it has still
+					// replaced this save, which is written again. Not without end: the save then fails, and says so.
+					if (++again > 5) throw new Error("The biography kept being replaced.");
+					// What a refused write would leave in place, for the check above.
+					stored = last;
+					continue;
+				}
+				// Two owners can each save before seeing the other's text. The server keeps
+				// the later save, and that writer alone has seen both, so it is asked here.
+				const [replace, during] = await this.#crossing(() => this.#replaceBiography());
+				// Others may have saved while the question was open: those texts are kept too.
+				const now = this.actor.system.biography;
+				// Use Mine discards the texts that were asked about, but not those saved since, which this user has not seen.
+				const unseen = [...during, now].filter((other) => other !== saved && !crossed.includes(other));
+				if (replace && now === saved && !unseen.length) break;
+				for (const other of [...crossed, ...during, now]) merged.add(other);
+				keep(distinct(replace ? unseen : [...fresh, ...unseen]));
+				stored = now;
+			}
 			biography.unsent = false;
 			// An editor opened again meanwhile holds this text, so it is not someone else's change.
 			biography.drawn = this.actor.system.biography;
@@ -211,6 +257,34 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 		});
 	}
 
+	/**
+	 * Store the biography. Another owner's save that the server stored while this one
+	 * was on its way reaches this client before its own reply. Each such text is returned, in the
+	 * order it arrived: the last alone would lose what an earlier owner wrote.
+	 */
+	async #storeBiography(text) {
+		return (await this.#crossing(() => untilDisconnect(() => this.actor.update({ system: { biography: text } }, { maelstromTab: TAB }))))[1];
+	}
+
+	/**
+	 * Run a task, a write or an open question, and collect the biographies other owners save
+	 * meanwhile. Reading the stored text once afterwards would show only the last of them.
+	 */
+	async #crossing(task) {
+		const crossed = [];
+		const hook = Hooks.on("updateActor", (actor, changes, options) => {
+			// This window's own write is told by its mark, not by the user: the same user may have
+			// the sheet open in another window, whose save is someone else's here.
+			if (actor.uuid !== this.actor.uuid || options?.maelstromTab === TAB || changes?.system?.biography === undefined) return;
+			const other = actor.system.biography;
+			// The same text again moves to the end: the last is what was stored.
+			if (crossed.includes(other)) crossed.splice(crossed.indexOf(other), 1);
+			crossed.push(other);
+		});
+		try { return [await task(), crossed]; }
+		finally { Hooks.off("updateActor", hook); }
+	}
+
 	/** The stored biography changed while this user was editing it. Closing the dialog keeps both. */
 	async #replaceBiography() {
 		return await foundry.applications.api.DialogV2.wait({
@@ -225,52 +299,8 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	}
 
 	/** Wound numbers keep their own drafts. */
-	static #isTextField(field) {
-		return !!field?.name && ["INPUT", "TEXTAREA"].includes(field.tagName)
-			&& !["checkbox", "radio"].includes(field.type) && !field.closest("prose-mirror")
-			&& !MaelstromCharacterSheet.woundField(field.name);
-	}
-
-	#submitField(field) {
-		if (!field?.isConnected || !this.#unsaved.has(field.name)) return;
-		const event = new Event("change", { bubbles: true });
-		this.#fieldEvents.set(event, field.name);
-		field.dispatchEvent(event);
-	}
-
-	/** A change made during a redraw is ignored by core; send it once the sheet is ready. */
-	#submitUnfocused() {
-		for (const name of this.#unsaved) {
-			const field = this.element.querySelector(`[name="${CSS.escape(name)}"]`);
-			if (field && field !== field.ownerDocument.activeElement) this.#submitField(field);
-		}
-	}
-
-	_preSyncPartState(partId, newElement, priorElement, state) {
-		super._preSyncPartState(partId, newElement, priorElement, state);
-		state.unsaved = [];
-		// Without edit permission restored text could never be saved.
-		if (!this.isEditable) this.#unsaved.clear();
-		for (const field of priorElement.querySelectorAll("input[name], textarea[name]")) {
-			if (this.#unsaved.has(field.name) && !field.validity?.badInput) state.unsaved.push([field.name, field.value]);
-			// Number inputs throw when their selection is set.
-			if (field === field.ownerDocument.activeElement && (field.tagName === "TEXTAREA" || field.type === "text")) {
-				state.selection = [field.name, field.selectionStart, field.selectionEnd, field.selectionDirection];
-			}
-		}
-	}
-
-	_syncPartState(partId, newElement, priorElement, state) {
-		super._syncPartState(partId, newElement, priorElement, state);
-		const find = (name) => newElement.querySelector(`[name="${CSS.escape(name)}"]`);
-		for (const [name, value] of state.unsaved) {
-			const field = find(name);
-			if (field) field.value = value;
-		}
-		if (state.selection) {
-			const [name, ...selection] = state.selection;
-			find(name)?.setSelectionRange(...selection);
-		}
+	_keepsUnsaved(field) {
+		return super._keepsUnsaved(field) && !MaelstromCharacterSheet.woundField(field.name);
 	}
 
 	/**
@@ -297,7 +327,6 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	}
 
 	async _onClose(options) {
-		this.#unsaved.clear();
 		if (this.#woundStatusHook !== undefined) Hooks.off("maelstromWoundStatus", this.#woundStatusHook);
 		this.#woundStatusHook = undefined;
 		if (this.#woundResultHook !== undefined) Hooks.off("maelstromWoundResult", this.#woundResultHook);
@@ -306,9 +335,6 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	}
 
 	_processFormData(event, form, formData) {
-		// The rest of the form can be older than the actor when text is sent after a redraw.
-		const only = this.#fieldEvents.get(event);
-		if (only) return foundry.utils.expandObject({ [only]: formData.object[only] });
 		const data = super._processFormData(event, form, formData);
 		// A name/notes/etc. change must never submit a stale wound snapshot.
 		if (data.system?.wounds) {
@@ -323,13 +349,9 @@ export class MaelstromCharacterSheet extends HandlebarsApplicationMixin(ActorShe
 	_onChangeForm(formConfig, event) {
 		const input = event.target;
 		if (input.name === "system.biography") return this.#saveBiography(input.value);
-		const { RENDERING, RENDERED, CLOSING } = foundry.applications.api.ApplicationV2.RENDER_STATES;
+		const { RENDERING } = foundry.applications.api.ApplicationV2.RENDER_STATES;
 		const operation = MaelstromCharacterSheet.woundField(input.name);
-		if (!operation) {
-			// Core submits only in these states; otherwise the text is still unsaved.
-			if ([RENDERED, CLOSING].includes(this.state)) this.#unsaved.delete(input.name);
-			return super._onChangeForm(formConfig, event);
-		}
+		if (!operation) return super._onChangeForm(formConfig, event);
 		if (!this.isEditable) return;
 		if (input.validity?.badInput) {
 			ui.notifications.warn(woundErrorText({ code: "invalidOperation" }));

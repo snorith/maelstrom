@@ -5,7 +5,7 @@ be exactly `maelstrom`), then restart Foundry. Do each section on v13 AND v14 if
 have both; v14 alone covers most risk.
 
 ## Boot & fresh world
-- [ ] System appears in setup with version 1.0.0, compatible
+- [ ] System appears in setup with the version in `system.json`, compatible
 - [ ] Create world, launch — no console errors on load
 - [ ] Create a character — sheet opens; all three tabs render; no errors
 - [ ] Sheet respects light AND dark theme (toggle in settings)
@@ -95,7 +95,7 @@ have both; v14 alone covers most risk.
 - [ ] Weapon attack/defence attribute selects list all 10 attributes, persist
 
 ## Flavour & settings
-- [ ] System settings show Character Sheet (Domesday/Gothic/Rome) + trademark notice
+- [ ] System settings show Edition (Domesday/Gothic/Rome) + trademark notice
 - [ ] Gothic flavour relabels Favour → Renown on the sheet header
 
 ## Regression sweep
@@ -129,3 +129,53 @@ have both; v14 alone covers most risk.
 - Edit HP in the token HUD. Type `1e` in a wound field. Open a compendium character. Each must explain itself and write nothing.
 - Corrupt a journal in a disposable world, then use Repair history on a linked actor and an unlinked token. Confirm a pending request from another browser is rejected afterwards.
 - Undo an attack while its counterattack is being resolved.
+
+## December 2026 review fixes (Foundry 13 and 14)
+
+None of this has been run in a live world. Do the first two before anything else: the automated tests have no chat log.
+
+The steps that create, change or delete a wound record "from a player's console" need a modified client.
+The system's own item class refuses those writes on the client that makes them (`_preCreate`,
+`_preUpdate`, `_preDelete` in `module/documents/item.mjs`), so an ordinary call never reaches the server
+or the GM. Those checks run in the caller's browser only (`client/data/client-backend.mjs` in both cores);
+the server allows an owner the write. In the player's console, first remove them, so that core's own
+methods are used:
+
+```js
+const guard = CONFIG.Item.documentClass.prototype;
+for (const method of ["_preCreate", "_preUpdate", "_preDelete"]) delete guard[method];
+```
+
+Then use the normal document calls (`item.delete()`, `actor.deleteEmbeddedDocuments`, `item.update`,
+`actor.createEmbeddedDocuments`). A step that throws "Wound journal revisions…" in the player's console
+has not tested anything. Reload that client afterwards.
+
+- With a GM and two players connected, attack a player's token. The defender must see **Defend** within a moment, without reloading. Repeat with a private GM roll and a blind roll: the defending player is not a recipient and must see no **Defend**, and the GM must see it and can defend (README.md, private exchange).
+- Post a private GM attack against a player's token, then as GM use Reveal to Everyone on the card. The defender must see **Defend** within a moment, without reloading.
+- Reload the GM in the middle of an exchange. No "combat cards were deleted or changed" warning may appear, and the exchange must still resolve. Repeat with Dice So Nice or another dice module enabled.
+- As the defender, roll a bad defence and delete the card; then repeat hiding it with Conceal. The GM is warned, the player gets no second Defend, and a GM can roll the defence. Reveal the card again: the GM's roll still counts.
+- As the attacker, conceal and reveal the attack card after rolling. The GM is warned and the attack cannot be resolved.
+- Resolve a critical defence into a counterattack, delete the original attack card as its author, and resolve the counterattack. Then undo the counterattack and its parent and try Correction: it must refuse.
+- Scroll far up a long chat log after a reload, then post an attack. Old cards must not jump to the bottom.
+- From the attacker's console delete an attack card and create it again with the same ID and another roll (`ChatMessage.create(data, { keepId: true })`). The GM is warned and the card gets no **Defend**. This rests on the server passing `keepId` on to the other clients, which was read from core source only.
+- From a player's console post an ordinary chat message under a chosen ID (`ChatMessage.create(data, { keepId: true })`), then update it with the flags and roll of an attack card. The GM is warned and the card gets no **Defend**. Repeat after reloading the GM between the two steps: the card is then learnt (a stated limit).
+- With an unlinked token that has no wound record of its own, delete the base actor's newest wound record from a player's console and at once change a wound on the token's sheet. The token's change must wait and then apply on top of the base actor's full history: its wounds must not start from the shortened one.
+- On an unlinked token, from a player's console create a copy of the base actor's newest wound record under the same ID. The GM is warned, the copy is removed and the token shows the base actor's record again (its wounds do not drop).
+- From a player's console delete the newest wound record of their character (`actor.items` holds them as `equipment`). The GM is warned and the wounds do not change. Create one: it is removed. Rewrite one: the GM is warned and nothing is deleted.
+- On an unlinked token, delete a wound record inherited from its actor from a player's console. It returns.
+- Open a world last saved by v0.3.3 that has wounds. They must show their old values.
+- Drag an attribute to the hotbar as a player. As GM, drag the same attribute: a new macro of the GM's own must be made.
+- Rename a weapon on its item sheet while it is drag-sorted on the character sheet. The typed text must stay. Open the notes editor, have another user change the item, close the editor: the notes are current.
+- Two owners save different biography text at the same moment. The second is asked; both answers work.
+- With a module that blocks world-setting writes (or from a hook returning false on `preUpdateSetting`), post an attack and a defence as players, then delete the defence. The GM is warned, the GM's client offers no player reroll, and an error says the record could not be stored. Remove the block and post another card: the record catches up.
+- As GM, whisper a recorded defence to yourself without changing the attack. The player must lose **Defend**, and the GM's own Defend roll must get **Resolve**. Repeat after taking the character away from the defender's player.
+- Resolve an attack, undo it, have the author change the roll, then try Correction: it must refuse.
+- Undo a parent attack, then delete that undo record from the player's console while resolving the counterattack. The counterattack must not be recorded.
+- On an unlinked token, delete a wound record inherited from its actor with no GM connected, then as GM use Repair history. The prompt must say the actor's records are put back, and not offer to restore stored numbers.
+- In a world with more than 300 attack cards in chat, load as GM, then edit an old attack card's flags as a player. It must not gain **Defend**. Post a new attack: it must.
+- With two GMs connected, have the active one disconnect in the middle of an exchange. The other must be able to resolve it, and the first, on return, must not undo that.
+- From a player's console delete two wound records of their character in one call (`actor.deleteEmbeddedDocuments("Item", [id1, id2])`). Both must return and the history must stay readable.
+- Have a player and the GM both roll a defence for the same attack, then delete the player's as the player. The GM's earlier roll must not get **Resolve**; the attack must offer the GM **Defend**.
+- With an exchange on screen, take the defending character away from its player. The attack card must offer the GM **Defend** without a reload.
+- From a player's console delete the newest wound record, and the one before it in a second call straight after (no `await` between them). Both must return. Repeat with two players deleting one record each at the same moment: each is named in their own warning.
+- As a player, edit the Injuries and Long Term notes of a character that has wound records, on the actor's sheet and on an unlinked token's sheet. The GM must get no warning. Then, with the guard removed as above and `actor._preUpdate` bypassed the same way (`delete CONFIG.Actor.documentClass.prototype._preUpdate`), write `system.wounds.bloodloss` on the token's actor from the player's console: the GM is warned.

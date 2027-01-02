@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides, planRepair } from "../module/wound-journal.mjs";
+import { commitWoundRequest, readWoundJournal, nextWoundRevision, legacyTokenWoundOverrides, planRepair, journalEntry } from "../module/wound-journal.mjs";
 
 const baseline = { wounds: Array(11).fill(0), bloodloss: 2 };
 const request = (id, operation = { type: "applyBleeding" }) => ({ id: id.padStart(16, "0"), senderId: "player", operation });
@@ -156,6 +156,81 @@ test("repair recovers the last state that still replays", () => {
 	records[3].flags.maelstrom.woundJournal.state.wounds[0] = 99;
 	assert.equal(planRepair(records, [], "Actor.a", baseline).state.wounds[0], 3);
 	assert.deepEqual(planRepair(records.slice(1), [], "Actor.a", baseline).state, baseline);
+});
+
+test("repair follows the broken history's own ancestor, not the stream with the most revisions", () => {
+	// A was edited often, B is a copy of A edited twice, and C is a copy of B.
+	const a = chain("Actor.a", [1, 2, 3, 4, 5, 6]);
+	const b = chain("Actor.b", [8, 9], a);
+	const c = chain("Actor.c", [7], [...a, ...b]);
+	assert.equal(journalEntry(c[0]).parentScope, "Actor.b");
+	c[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const plan = planRepair([...a, ...b, ...c], [], "Actor.c", baseline);
+	assert.equal(plan.state.wounds[0], 9, "the copy's parent, although the grandparent has more revisions");
+	assert.ok(!plan.uncertain);
+	// Without a legible parent the normal rule applies: the one stream nothing was copied from.
+	delete c[0].flags.maelstrom.woundJournal.parentScope;
+	assert.equal(planRepair([...a, ...b, ...c], [], "Actor.c", baseline).state.wounds[0], 9);
+	// Two unrelated histories and no legible parent: nothing says which applies.
+	const other = chain("Actor.z", [3]);
+	const unknown = planRepair([...a, ...other, ...c], [], "Actor.c", baseline);
+	assert.deepEqual([unknown.state, unknown.uncertain], [{ ...baseline }, true]);
+	// Only a later record of the character's own survives: the stored numbers predate its history.
+	const lone = chain("Actor.lone", [4, 5]).slice(1);
+	const alone = planRepair(lone, [], "Actor.lone", baseline);
+	assert.deepEqual([alone.state, alone.uncertain], [{ ...baseline }, true]);
+	// The named parent is missing or unreadable, and one unrelated history can be read: it is not adopted.
+	c[0].flags.maelstrom.woundJournal.parentScope = "Actor.b";
+	const stranger = chain("Actor.z", [15]);
+	const adrift = planRepair([...stranger, ...c], [], "Actor.c", baseline);
+	assert.deepEqual([adrift.state, adrift.uncertain], [{ ...baseline }, true], "the stored numbers, not a stranger's wounds");
+	const unreadable = structuredClone(b); unreadable[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	assert.deepEqual(planRepair([...stranger, ...unreadable, ...c], [], "Actor.c", baseline).state, { ...baseline });
+	// A history that began from the stored numbers takes no other history either.
+	c[0].flags.maelstrom.woundJournal.parentScope = null;
+	assert.deepEqual(planRepair([...stranger, ...c], [], "Actor.c", baseline).state, { ...baseline });
+	// A token's first record names its base actor, whose records it does not own: that history is the named one.
+	const base = chain("Actor.b2", [2]), onToken = chain(token("t", "b2"), [4], base, from("Actor.b2"));
+	onToken[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const tokenPlan = planRepair(onToken, base, token("t", "b2"), baseline, from("Actor.b2"));
+	assert.deepEqual([tokenPlan.state.wounds[0], !!tokenPlan.uncertain], [2, false]);
+	// A pre-journal token that overrides both numbers gets its stored ones, not the base actor's: the GM is told.
+	// With one number overridden the other is still the base actor's.
+	const both = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), wounds: true, bloodloss: true });
+	assert.deepEqual([both.state.wounds[0], both.uncertain], [0, true]);
+	const one = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), bloodloss: true });
+	assert.deepEqual([one.state.wounds[0], !!one.uncertain], [2, false]);
+	// A copy of a repaired token inherits from the token it was copied from, not from the base actor.
+	// Broken, it is repaired to that token's wounds, as it read before.
+	const was = { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true };
+	const original = chain(token("o", "b2"), [3], base, was), twin = chain(token("o2", "b2"), [6], [...base, ...original], was);
+	assert.equal(journalEntry(twin[0]).parentScope, token("o", "b2"));
+	twin[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const twinPlan = planRepair([...original, ...twin], base, token("o2", "b2"), baseline, was);
+	assert.deepEqual([twinPlan.state.wounds[0], !!twinPlan.uncertain], [3, false]);
+	// The same when the named history is among the token's own records: its stored wounds stand over
+	// it, and a token repaired before takes nothing from it.
+	const kept = { wounds: [5, ...Array(10).fill(0)], bloodloss: 0 };
+	const held = planRepair([...base, ...onToken], [], token("t", "b2"), kept, { ...from("Actor.b2"), wounds: true });
+	assert.deepEqual([held.state.wounds[0], !!held.uncertain], [5, false]);
+	const heldBoth = planRepair([...base, ...onToken], [], token("t", "b2"), kept, { ...from("Actor.b2"), wounds: true, bloodloss: true });
+	assert.deepEqual([heldBoth.state.wounds[0], heldBoth.uncertain], [5, true]);
+	const heldAgain = planRepair([...base, ...onToken], [], token("t", "b2"), kept, { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true });
+	assert.deepEqual([heldAgain.state.wounds[0], heldAgain.uncertain], [5, true]);
+	assert.equal(planRepair([...base, ...onToken], [], token("t", "b2"), baseline, from("Actor.b2")).state.wounds[0], 2);
+	// A token that was repaired before no longer inherits: broken again, it gets its stored numbers, and the GM is told so.
+	const again = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true });
+	assert.deepEqual([again.state, again.uncertain], [{ ...baseline }, true]);
+	// A copy with no record of its own, whose inherited history cannot be read at all: it keeps its stored
+	// numbers, and the GM is told that is what they are.
+	const source = chain("Actor.src", [3]);
+	source[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const copied = planRepair(source, [], "Actor.copy", baseline);
+	assert.deepEqual([copied.state, copied.uncertain, copied.records.length], [{ ...baseline }, true, 1]);
+	// A parent that is itself partly unreadable gives its last readable state.
+	c[0].flags.maelstrom.woundJournal.parentScope = "Actor.b";
+	b[1].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	assert.equal(planRepair([...a, ...b, ...c], [], "Actor.c", baseline).state.wounds[0], 8);
 });
 
 test("token repair never takes a former actor's wounds, and a repaired token stops inheriting", () => {

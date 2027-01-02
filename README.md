@@ -42,13 +42,15 @@ system (Foundry v9) are migrated automatically on first load.
 
 Back up the world, close every client and restart Foundry before upgrading. Keep players and GMs on the same build. Older releases cannot replay new combat revisions. Restore the backup if you need to downgrade.
 
-1. Choose the edition in system settings. Set the weapon damage type or choose it when attacking. The **Combat Desk** button beside the character name opens a compact view for PCs and NPCs.
+1. Choose the edition in system settings (**Edition**). Set the weapon damage type or choose it when attacking. The **Combat Desk** button beside the character name opens a compact view for PCs and NPCs.
 2. Target one token, then open the **Combat Desk** and click the crosshairs beside a weapon. Enter tactical adjustments including split defence, shield use and edition-specific options. Public rolls let the target owner defend from chat. A GM can defend for a private exchange. Self rolls are practice.
 3. The defender chooses a weapon or shield. The GM uses **Resolve attack** on the reply, checks both rolls, rolls any special result and reviews the damage formula and armour. If an earlier hit changed the defence, choose **Replace stale defence**, roll for the defender and resolve the new reply. A changed attack still requires a new attack roll. Refer to the indicated PDF page for the exact injury or fumble. Record additional effects in the confirmation or under **Injury**. Check the net wound, bleeding rate and stun duration before committing.
    Link the tokens of player characters (**Prototype Token > Link Actor Data**). Foundry leaves new tokens unlinked, and an unlinked token keeps its own wounds, separate from the character sheet.
 4. Enable **Automatic combat rounds** to process bleeding, bandaging, stun and other timed conditions. This is off by default. The active GM applies one tick at the end of each round. On jumps or failed writes, check **History** before using **Round** to process a missed round. **Round** works only for a character in the encounter. If wounds change before a round is recorded, the round is reported and not applied. The ordinary bleeding button always adds an extra tick.
 5. **Bandage** stops one bleed after one trained round or two untrained rounds. Apply the Rome untrained save manually. Blood loss accrues before the bandage finishes. **Downtime** previews whole healing periods. Carry leftover days forward manually. **Injury** can exclude a wound from both manual healing and downtime, add a roll modifier or remove a treated condition. Zero duration lasts until treated.
-6. **Undo** compensates the latest successful local change. To replace damage, use **Correction** immediately after undo, while the original chat message and weapon still exist. An ordinary second click cannot apply the same hit. When all ten slots are occupied, record the extra injury and reconcile the total manually.
+6. **Undo** compensates the latest successful local change. To replace damage, use **Correction** immediately after undo, while the original chat message and weapon still exist. A counterattack cannot be corrected or recorded once the attack that allowed it has been undone.
+
+A player can delete or hide their own chat cards. If a defence is removed or changed after it was rolled, the GM is warned and only a GM can roll that defence again. An attack card changed after rolling can no longer be resolved. A player's **Defend** button appears once a GM's client has seen the attack, so with no GM connected it waits for one. An attack the GM's client has no record of, for example a very old one, needs a fresh attack. An ordinary second click cannot apply the same hit. When all ten slots are occupied, record the extra injury and reconcile the total manually.
 
 The GM adjudicates special table text, equipment, movement, tactical options, bonus attacks outside the offered counterattack, next-attack bonuses, surgery, herbs and long-term consequences. Combat messages are prompts for GM review. Confirm the circumstances before accepting them.
 
@@ -64,6 +66,8 @@ To install and use MAELSTROM for FoundryVTT, paste the following URL into the In
 dialog in the setup menu of the application:
 
 https://github.com/snorith/maelstrom/releases/latest/download/system.json
+
+**Upgrading from v0.3.x?** Foundry v13 and later do not recognise the old install, so it will not offer an update. Install the system again with the URL above. Your worlds are kept and are migrated when first opened. Back them up first.
 
 **Still on Foundry v9?** The last compatible release is v0.3.3; install it with this manifest URL:
 

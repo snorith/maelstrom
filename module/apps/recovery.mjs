@@ -137,11 +137,13 @@ export async function manage(actor, action) {
 }
 
 async function repair(actor) {
-	const { state } = woundRepairPlan(actor);
-	const effect = state ? game.i18n.localize("MAELSTROM.wounds.journal.repairConfirm")
-		+ " " + game.i18n.format("MAELSTROM.combat.restoreTo", { wounds: profile(state) })
-		: game.i18n.localize("MAELSTROM.wounds.journal.repairFormer");
-	if (!await ask(game.i18n.localize("MAELSTROM.manage.repair"), `<p>${escapeHTML(effect)}</p>`,
+	const { state, uncertain, records, restores } = woundRepairPlan(actor);
+	// Putting back a token's copies of its actor's records may be all the repair does.
+	const history = state ? game.i18n.localize("MAELSTROM.wounds.journal.repairConfirm") + " " + game.i18n.format("MAELSTROM.combat.restoreTo", { wounds: profile(state) })
+		: records.length || !restores ? game.i18n.localize("MAELSTROM.wounds.journal.repairFormer") : "";
+	const effect = [restores && game.i18n.localize("MAELSTROM.wounds.journal.repairCopies"), history].filter(Boolean).join(" ");
+	const doubt = uncertain ? `<p><strong>${escapeHTML(game.i18n.localize("MAELSTROM.wounds.journal.repairUncertain"))}</strong></p>` : "";
+	if (!await ask(game.i18n.localize("MAELSTROM.manage.repair"), `<p>${escapeHTML(effect)}</p>${doubt}`,
 		game.i18n.localize("MAELSTROM.manage.repair"))) return;
 	if (await repairWoundJournal(actor)) ui.notifications.info(game.i18n.localize("MAELSTROM.wounds.journal.repaired"));
 }

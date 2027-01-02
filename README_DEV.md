@@ -112,7 +112,10 @@ The GM encounter operation also stores bounded combat metadata in revisions. Its
 offers only **Repair history**. It stores the last state that still replays, plus a new
 `flags.maelstrom.woundEpoch`, and then deletes the records. The order matters, and nothing is
 deleted unless the new epoch was really stored: if deletion is
-interrupted the journal is still invalid and the repair can be run again. Requests carry the epoch
+interrupted the journal is still invalid and the repair can be run again. One step comes before the
+epoch, for a token only: its own copies and deletions of its base actor's records are discarded, which
+shows the base actor's records again. Those copies are never valid, and when discarding them is enough
+no epoch is written, because no request needs retiring. Repair stops if core did not restore them. Requests carry the epoch
 they were made under. One from before the repair is rejected as `historyReset`, because its receipt is
 gone and it could otherwise apply twice. A token repair deletes only records in its own delta, and is
 refused while the base actor's history is invalid. A repaired token keeps its own numbers and no
@@ -127,8 +130,14 @@ again. It has no time limit: a deletion that is only slow could land on later re
 repair; the resulting gap fails closed and can be repaired again.
 
 Item `_preCreate` refuses journal records that the coordinator did not propose. A modified client can
-skip that check, so the active GM also removes a record created by a player, unless later revisions
-already follow it. If no GM is connected at the time, nothing removes it.
+skip that check, so the active GM also removes a record its client saw a player create, unless valid
+records were built on it: it sits under the ID its revision belongs to, and a later record of the same
+history that this client did not see a player create follows it. Then it only warns. Whether the whole
+history reads is not asked, since unrelated damage would fail that. A player-made copy over a record of
+a token's base actor is never kept. If no GM is connected at the time, nothing removes it. A record
+kept this way is put back if its author deletes it. What a player made is known only for the session:
+a record created before the GM's window loaded counts as one no player made.
+Every removal is checked afterwards, because core returns normally when a module refuses a deletion.
 
 Direct numeric `actor.update()` is rejected once the actor has journal records.
 Unrelated document edits and injury notes still work normally. Imports/exports must
@@ -155,7 +164,18 @@ receipt eviction or automatic compaction; storage and replay cost grow with edit
 Derived preparation caches validated projections by full journal contents, numeric
 baseline and token overrides. Unrelated items are not cloned; unchanged preparations
 avoid replay. Authoritative commit reads always revalidate the complete history.
-Raw document APIs, external modules, and privileged journal tampering remain outside
+A player owns their character, so the server accepts their creating, changing or
+deleting a journal record from the console. The active GM's client always warns,
+naming the user, and undoes what it safely can: a record it saw the player create
+is removed, a deleted record is recreated at once from the deleted document, and a
+stray item holding the next record's ID is cleared. A record a player rewrites, or
+writes through an update of the actor or token, is not put back: the GM is told to
+check History and correct the wounds, or to repair the history if it has become
+unreadable. The client never restores from a copy it kept earlier, because such a
+copy goes stale and putting it back would destroy valid history. All of this needs
+a connected GM. Tampering done while none is connected is not noticed unless it
+leaves the history unreadable. Other raw
+document APIs, external modules and GM-level tampering remain outside
 the protocol guarantee. No custom Foundry server code is required.
 
 Plain HTTP LAN clients work: IDs use getRandomValues and local SHA-256.
@@ -186,14 +206,16 @@ requests have no such expiry or coordinator-session recovery requirement.
 ## Legacy note
 
 `src/system.json` is a **tombstone** — do not delete it. Pre-1.0 installs poll that
-raw-GitHub path for updates; it redirects v13+ clients to the GitHub Releases update
-channel while its legacy `minimumCoreVersion` key stops old Foundry clients from
-updating into an incompatible version. The rest of the old Foundry-v9 implementation
+raw-GitHub path for updates, and its legacy `minimumCoreVersion` key stops old Foundry
+clients from updating into an incompatible version. It cannot carry an old install
+forward: a v0.3.x manifest has no `id`, so Foundry v13+ ignores that install, and the
+system has to be installed again from the Releases manifest URL. The worlds are kept. The rest of the old Foundry-v9 implementation
 was removed after the rewrite (behavioral spec: `z/SPEC.md`; full history: `v0.3.3` tag).
 
 ## Releasing
 
-1. Bump `version` in `system.json` (and `package.json`), commit
+1. Bump `version` in `system.json`, `package.json` and `src/system.json` (there also the
+   version in its `download` URL), run `node scripts/check-load.mjs`, commit
 2. `git tag v<version> && git push --tags`
 3. `.github/workflows/release.yml` verifies the tag matches the manifest, stamps the
    `download`/`manifest` URLs, zips the system, and publishes the GitHub Release
@@ -201,7 +223,9 @@ was removed after the rewrite (behavioral spec: `z/SPEC.md`; full history: `v0.3
    release to the Foundry package registry via the
    [Package Release API](https://foundryvtt.com/article/package-release-api/)
 
-Do not hand-edit the manifest/download URLs — the workflow owns them.
+Do not hand-edit the `manifest`/`download` URLs in the root `system.json`: the workflow stamps
+them. The tombstone `src/system.json` is the exception. The workflow only checks it, so its
+`download` URL is edited by hand in step 1.
 
 ### How updates reach users (the two-URL pattern)
 

@@ -140,10 +140,10 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 			normalizeBlank(source.armour, "penalty");
 		}
 
-		// wounds.wounds: persisted as {0: n, 1: n, …} by the old sheet, and form
-		// submits arrive the same way. Map by NUMERIC KEY, not Object.values, so a
-		// partial object (e.g. a macro updating slot 3 only) cannot shift values
-		// into the wrong slots.
+		// wounds.wounds: the v0.3.3 sheet named its inputs "wounds.wounds.[N]", so old
+		// worlds hold {"[0]": n, "[1]": n, …}; macros and update deltas use {0: n, …}.
+		// Map by slot number, not Object.values, so a partial object (e.g. a macro
+		// updating slot 3 only) cannot shift values into the wrong slots.
 		if (source.wounds && typeof source.wounds === "object") {
 			if ("wounds" in source.wounds) {
 				const w = source.wounds.wounds;
@@ -155,8 +155,8 @@ export class CharacterData extends foundry.abstract.TypeDataModel {
 					} else {
 						arr = Array(WOUND_SLOTS).fill(0);
 						for (const [k, v] of Object.entries(w)) {
-							const idx = Number(k);
-							if (Number.isInteger(idx) && idx >= 0 && idx < WOUND_SLOTS) arr[idx] = v;
+							const idx = Number(/^\[?(\d{1,2})\]?$/.exec(k)?.[1] ?? NaN);
+							if (idx < WOUND_SLOTS) arr[idx] = v;
 						}
 					}
 					// Blank entries → null; leave anything else for field casting
