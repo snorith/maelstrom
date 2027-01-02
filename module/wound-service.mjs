@@ -365,11 +365,11 @@ function reads(actor, sources) {
 	} catch { return false; }
 }
 
+const ofBase = (actor, id) => !!actor.parent?.baseActor?.items.has(id);
 /**
  * Remove a player-made item. Under an ID of a token's base actor it is a copy that hides the base
  * actor's record: deleting it alone would leave the record deleted for the token.
  */
-const ofBase = (actor, id) => !!actor.parent?.baseActor?.items.has(id);
 async function clearForged(actor, id) {
 	if (!ofBase(actor, id)) return removeItem(actor, id, repairing());
 	await discardCopies(actor, [id]);
