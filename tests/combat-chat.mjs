@@ -1041,3 +1041,71 @@ test("the cards of a record that became spent are drawn again, once, and lose th
 	ledgerChanged({});
 	assert.equal(drawn.length,2,"a spent or forgotten record is not drawn again");
 });
+test("an attack whose record never reached storage keeps its withdrawn defence for the GM across a handover",async t0 => {
+	const t=table();
+	t0.mock.method(console,"error",()=>{});
+	t0.mock.timers.enable({apis:["setTimeout"]});
+	t.store.failing=true;
+	t.dice.push(40);
+	const card=await t.attack();
+	const reply=await t.defend(card,90,t.foe);
+	t.messages.delete(reply.id);
+	await t.change(reply,null,"foe");
+	// Another GM is the active one for a while, and this window drops its copy of the record.
+	game.user=t.gm;
+	game.users.activeGM={id:"other"};
+	ledgerChanged(game.settings.get(null,"exchangeLedger"));
+	game.users.activeGM=t.gm;
+	t.warnings.length=0;
+	// The attack is as it was posted: it is not void, and the GM can roll the withdrawn defence again.
+	game.user=t.foe;
+	assert.equal(t.button(card),undefined,"no second roll for the player");
+	game.user=t.gm;
+	assert.ok(t.button(card),"the GM can roll the defence");
+	await t.asGM(()=>auditExchanges());
+	assert.equal(t.warnings.length,0,"the unchanged attack is not reported as changed");
+	game.user=t.gm;
+	assert.ok(t.button(card));
+	t0.mock.timers.reset();
+});
+test("a GM's replacement counts wherever it stands in the chat log",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	const bad=await t.defend(card,90,t.foe);
+	t.messages.delete(bad.id);
+	await t.change(bad,null,"foe");
+	const first=await t.defend(card,95,t.gm);
+	assert.equal(first.flags.maelstrom.exchange.replaces,bad.id);
+	// A second GM roll replaces the first, and carries an earlier time: it stands before it in the log.
+	const second={...first,id:"second"+(++posted),flags:{maelstrom:{exchange:{...first.flags.maelstrom.exchange,replaces:first.id}}}};
+	t.messages.delete(first.id);
+	t.messages.set(second.id,second);
+	t.messages.set(first.id,first);
+	game.user=t.gm;
+	assert.ok(t.button(second),"the later replacement is the selected defence");
+	assert.equal(t.button(first),undefined,"the roll it replaced is not");
+});
+test("a message posted under a chosen ID cannot be made a usable attack by an update",async () => {
+	const t=table();
+	t.dice.push(40);
+	const real=await t.attack();
+	// An ordinary message under an ID the player chose, then given the flags and roll of an attack.
+	const plain={id:"chosen"+(++posted),author:t.player,whisper:[],isContentVisible:true,rolls:[],_stats:{createdTime:++posted}};
+	t.messages.set(plain.id,plain);
+	await t.asGM(()=>recordExchange(plain,"player",{keepId:true}));
+	plain.flags=structuredClone(real.flags);
+	plain.rolls=[{total:1}];
+	await t.change(plain,{flags:plain.flags},"player");
+	assert.match(t.warnings.pop() ?? "",/Ann/);
+	game.user=t.foe;
+	assert.equal(t.button(plain),undefined,"it cannot be defended");
+	// The same update of a message the server gave its ID is an attack like any other.
+	const other={id:"given"+(++posted),author:t.player,whisper:[],isContentVisible:true,rolls:[{total:40}],_stats:{createdTime:++posted}};
+	t.messages.set(other.id,other);
+	await t.asGM(()=>recordExchange(other,"player",{}));
+	other.flags=structuredClone(real.flags);
+	await t.change(other,{flags:other.flags},"player");
+	game.user=t.foe;
+	assert.ok(t.button(other));
+});

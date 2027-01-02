@@ -806,3 +806,86 @@ test("a counterattack waits while a record of its parent attack's history is bei
 	await service.retryWoundOperation(second);
 	assert.equal(head(second).history.events.has("attack:card2"), true);
 });
+
+test("a player-made record is judged by what was built on it, not by whether the whole history reads", async () => {
+	// Made while no GM was active, so never judged; a GM's record follows it.
+	const actor = makeActor("Actor.relied");
+	users.activeGM = null;
+	const first = actor.add(record(actor, 5));
+	await service.recordCreated(first, {}, "player");
+	// A stray duplicate of it under a made-up ID, also unjudged.
+	const twin = structuredClone(first.toObject());
+	twin._id = "strayduplicate00";
+	users.activeGM = gm;
+	await service.submitWoundOperation(actor, set(6, 5));
+	const later = Array.from(actor.items).at(-1), intact = structuredClone(later.flags.maelstrom.woundJournal);
+	// Another record is damaged when the player renames the first: it is needed all the same.
+	later.flags.maelstrom.woundJournal.revision = 7;
+	warnings.length = 0;
+	first.name = "y";
+	await service.recordUpdated(first, { name: "y" }, {}, "player");
+	assert.equal(actor.own.get(first.id), first, "the record valid revisions depend on is not removed");
+	assert.match(warnings.pop(), /could not be undone|cannot be|check/i);
+	later.flags.maelstrom.woundJournal = intact;
+	assert.equal(state(actor).wounds[0], 6);
+
+	// The same for one first judged when it is deleted: it is put back, and known as kept from then on.
+	const other = makeActor("Actor.judged");
+	users.activeGM = null;
+	const base = other.add(record(other, 5));
+	await service.recordCreated(base, {}, "player");
+	const stray = other.add({ ...structuredClone(base.toObject()), _id: "strayduplicate00" });
+	await service.recordCreated(stray, {}, "player");
+	other.own.delete(stray.id);
+	users.activeGM = gm;
+	await service.submitWoundOperation(other, set(6, 5));
+	// The needed record and a stray duplicate of it are deleted together: only the needed one comes back.
+	other.add(stray.toObject());
+	const both = [other.own.get(base.id), other.own.get(stray.id)];
+	for (const item of both) other.own.delete(item.id);
+	await Promise.all(both.map((item) => service.recordDeleted(item, {}, "player")));
+	assert.ok(other.own.has(base.id));
+	assert.equal(other.own.has(stray.id), false, "a duplicate under another ID is not needed");
+	assert.equal(service.woundStatus(other), "ready");
+	const next = Array.from(other.items).find((item) => item.id !== base.id), whole = structuredClone(next.flags.maelstrom.woundJournal);
+	next.flags.maelstrom.woundJournal.revision = 7;
+	const back = other.own.get(base.id);
+	back.name = "z";
+	await service.recordUpdated(back, { name: "z" }, {}, "player");
+	next.flags.maelstrom.woundJournal = whole;
+	assert.equal(other.own.get(base.id), back);
+	assert.equal(service.woundStatus(other), "ready");
+});
+
+test("a token waits for its base actor's records, and a deleted copy over one leaves no gap", async (t) => {
+	const base = makeActor("Actor.wb");
+	for (const value of [2, 4]) base.add(record(base, value));
+	const token = makeActor("Scene.s.Token.wait.Actor.wb", { base });
+	const newest = Array.from(base.items).at(-1);
+	// A player's copy over the newest base record is deleted by the player before the GM's removal of it runs.
+	warnings.length = 0;
+	const copy = token.add(newest.toObject());
+	const removal = service.recordCreated(copy, {}, "player");
+	token.own.delete(copy.id);
+	token.drop(copy.id);
+	await Promise.all([removal, service.recordDeleted(copy, {}, "player")]);
+	assert.equal(state(token).wounds[0], 4, "the base actor's record shows through again");
+	assert.ok(warnings.length > 0);
+	// The base actor's newest record is deleted, and the token makes its first change before it is back.
+	// The change is told to wait before anything is read: a first record made now would snapshot the
+	// shortened history for good. (This fixture cannot store a token's record, so the retry is not run.)
+	// The request stays pending; its retry timer is not left running.
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const database = CONFIG.Item.documentClass.database, get = database.get;
+	let reads = 0;
+	database.get = async (cls, query) => { if (query.parent === token) reads++; return get(cls, query); };
+	base.own.delete(newest.id);
+	const undone = service.recordDeleted(newest, {}, "player");
+	await assert.rejects(service.submitWoundOperation(token, set(9, 4)), { code: "retryableWrite" });
+	assert.equal(reads, 0, "the token's history is not read while its base actor's record is being put back");
+	await undone;
+	database.get = get;
+	t.mock.timers.reset();
+	assert.equal(state(base).wounds[0], 4);
+	assert.equal(state(token).wounds[0], 4);
+});

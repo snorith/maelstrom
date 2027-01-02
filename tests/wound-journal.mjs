@@ -200,6 +200,16 @@ test("repair follows the broken history's own ancestor, not the stream with the 
 	assert.deepEqual([both.state.wounds[0], both.uncertain], [0, true]);
 	const one = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), bloodloss: true });
 	assert.deepEqual([one.state.wounds[0], !!one.uncertain], [2, false]);
+	// The same when the named history is among the token's own records: its stored wounds stand over
+	// it, and a token repaired before takes nothing from it.
+	const kept = { wounds: [5, ...Array(10).fill(0)], bloodloss: 0 };
+	const held = planRepair([...base, ...onToken], [], token("t", "b2"), kept, { ...from("Actor.b2"), wounds: true });
+	assert.deepEqual([held.state.wounds[0], !!held.uncertain], [5, false]);
+	const heldBoth = planRepair([...base, ...onToken], [], token("t", "b2"), kept, { ...from("Actor.b2"), wounds: true, bloodloss: true });
+	assert.deepEqual([heldBoth.state.wounds[0], heldBoth.uncertain], [5, true]);
+	const heldAgain = planRepair([...base, ...onToken], [], token("t", "b2"), kept, { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true });
+	assert.deepEqual([heldAgain.state.wounds[0], heldAgain.uncertain], [5, true]);
+	assert.equal(planRepair([...base, ...onToken], [], token("t", "b2"), baseline, from("Actor.b2")).state.wounds[0], 2);
 	// A token that was repaired before no longer inherits: broken again, it gets its stored numbers, and the GM is told so.
 	const again = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true });
 	assert.deepEqual([again.state, again.uncertain], [{ ...baseline }, true]);

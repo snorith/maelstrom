@@ -89,9 +89,11 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
   A kept player-made record is recreated like any other when its author deletes it. That it
-  was kept is remembered (`keptForged`) and it is not judged again; one never judged is put back when the history does not
-  read without it and a record that is not a player's follows it. A kept one does not depend on
-  the whole history reading, which unrelated damage would fail.
+  was kept is remembered (`keptForged`) and it is not judged again; one never judged is judged then, as when it is
+  changed: it stays when it sits under the ID its revision belongs to and a record no player made
+  follows it, and is known as kept from then on. Whether the whole history reads is not asked: unrelated
+  damage would fail that. A gap under an ID of a token's base actor is always closed, whatever was deleted there.
+  A token's commit waits while its base actor's records are being put back.
   Deleted records of an actor wait together and are judged in its queue, whatever request or
   user they came from: core removes a whole batch before it reports any, and a second deletion
   can arrive while the first is being undone.
@@ -127,7 +129,7 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   attack that stops matching its record is void; a recorded defence that stops matching
   is withdrawn and rolled again only by a GM. So is one that no longer qualifies (its
   author lost the character, or a GM changed who sees it). The GM's new roll names the one it
-  replaces (`replaces`): a GM roll that merely competed with it does not count. Cards on screen are
+  replaces (`replaces`): a GM roll that merely competed with it does not count. Replacements are followed by what they name, not by chat order, which follows a time the author supplies. Cards on screen are
   drawn again when a character's ownership changes. No other card can take a recorded one's place.
   An attack with no record cannot be defended or resolved at all, and every client
   compares the card with its record again whenever it is used, Correction included. The GM's
@@ -141,7 +143,7 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   reads the 300 newest attacks by the server's creation time (the chat log follows a time the
   author supplies) and records the rest as spent, by ID (a boundary in time can be tied, and
   Foundry 14 fills in a missing creation time on update). Only a card seen as it is posted is
-  learnt without a creation time, and not a player's posted under an ID it chose (`keepId`): that is a card posted again. A lost
+  learnt without a creation time, and not a player's posted under an ID it chose (`keepId`), also when an update makes it an attack later: that is a card posted again. A lost
   record must never be worth anything to a player. The record is not private storage:
   the server sends every chat message to every client, whispered or not, and Foundry
   has no world storage that players cannot read. `module/ability-rolls.mjs` adapts Foundry visibility modes,

@@ -58,7 +58,8 @@ function withUnsent(stored) {
 	for (const [id,mark] of unsent) {
 		// A record that was dropped altogether stays dropped.
 		if (all[id] === 0) continue;
-		all[id] = lean({...all[id],...(mark.void && {void:true}),...(mark.defence && {defence:{id:mark.defence,warned:true}})});
+		// An attack whose record never reached storage either is known by the copy kept with the mark.
+		all[id] = lean({...(mark.print && {print:mark.print}),...all[id],...(mark.void && {void:true}),...(mark.defence && {defence:{id:mark.defence,warned:true}})});
 	}
 	return all;
 }
@@ -66,7 +67,8 @@ function dropCopy() {
 	const stored = storedRecords();
 	for (const [id,entry] of Object.entries(ledger ?? {})) {
 		if (!isWithdrawal(entry) || JSON.stringify(stored[id]) === JSON.stringify(entry)) continue;
-		unsent.set(id,{void:!!entry.void,defence:entry.defence?.warned ? entry.defence.id : undefined});
+		// With the attack as it was recorded, when it still counts: its defence is the GM's to roll again.
+		unsent.set(id,{void:!!entry.void,defence:entry.defence?.warned ? entry.defence.id : undefined,print:entry.void ? undefined : entry.print});
 	}
 	// Not trimmed: each mark is one card a player withdrew, and forgetting one would make that card usable again.
 	ledger = undefined;
@@ -276,22 +278,27 @@ export async function attack(actor, item, counter = null) {
 // Two clients can open the prompt concurrently. Only the first matching
 // reply in chat order is eligible, even when both posted before broadcast.
 function selectedDefence(message,target) {
-	let selected;
 	const recorded = records()[message.id]?.defence, gmOnly = gmOnlyDefence(message,target);
-	for (const reply of game.messages.values()) {
-		const def = card(reply);
-		// A defence withdrawn after it was rolled is not rolled again by its player,
-		// and no other card takes the place of the one the GM recorded.
-		if (gmOnly ? !reply.author?.isGM : recorded && def?.replaces === undefined && reply.id !== recorded.id) continue;
-		if (!qualifies(reply,message,target) || !reply.isContentVisible) continue;
-		// Only a GM can supersede the selected roll. A second replacement
-		// racing the first refers to the old ID and cannot win.
-		// The roll a GM replacement named may be the one that was withdrawn.
-		// So may the recorded one be, when the GM first saw the exchange with a replacement already made.
-		// In place of a withdrawn defence only a GM roll made to replace it counts, which names it:
-		// not one that was already there and lost to it.
-		if (gmOnly ? def.replaces === recorded.id : def.replaces === undefined || reply.id === recorded?.id) selected ??= reply;
-		else if (selected && reply.author.isGM && def.replaces === selected.id) selected = reply;
+	// A defence withdrawn after it was rolled is not rolled again by its player,
+	// and no other card takes the place of the one the GM recorded.
+	const replies = Array.from(game.messages.values()).filter(reply => {
+		if (gmOnly ? !reply.author?.isGM : recorded && card(reply)?.replaces === undefined && reply.id !== recorded.id) return false;
+		return qualifies(reply,message,target) && reply.isContentVisible;
+	});
+	// In place of a withdrawn defence only a GM roll made to replace it counts, which names it:
+	// not one that was already there and lost to it. The roll a GM replacement named may be the
+	// one that was withdrawn; so may the recorded one be, when the GM first saw the exchange with
+	// a replacement already made.
+	let selected = replies.find(reply => gmOnly ? card(reply).replaces === recorded.id : card(reply).replaces === undefined || reply.id === recorded?.id);
+	// Only a GM can supersede the selected roll, by naming it. A second replacement racing the first
+	// names the same roll and cannot win. The cards are not taken in chat order, which follows a
+	// time the author supplies: a replacement can stand before the card it replaces.
+	const seen = new Set();
+	while (selected && !seen.has(selected.id)) {
+		seen.add(selected.id);
+		const next = replies.find(reply => reply.author.isGM && card(reply).replaces === selected.id && !seen.has(reply.id));
+		if (!next) break;
+		selected = next;
 	}
 	return selected;
 }
@@ -544,8 +551,12 @@ function recordDefence(attack) {
 	} catch { /* A target that cannot be found has no defence to record. */ }
 }
 
+// Messages a player posted under an ID it chose, as seen by this client since it loaded.
+const chosen = new Set();
 /** The active GM records each attack as it is posted, and the defence selected for it. */
 export function recordExchange(message, userId, options) {
+	// Kept whatever the message is now: it can be made an attack by an update later.
+	if (options?.keepId && !game.users.get(userId)?.isGM) chosen.add(message.id);
 	if (!isActiveGM()) return;
 	if (stageOf(message) === "defence") return recordDefence(game.messages.get(card(message).parent));
 	if (stageOf(message) !== "attack") return;
@@ -592,6 +603,11 @@ function learnAttack(message, posted = false) {
 	if (known === 0) return;
 	if (!known) {
 		if ((floor() || !posted) && !(createdAt(message) > floor())) return;
+		// A message posted under a chosen ID that an update has since made an attack is a card posted again.
+		if (chosen.has(message.id)) {
+			note(message.id,{void:true});
+			return warnWithdrawn("attack",game.users.get(authorId(message)),message);
+		}
 		// The record is what makes the attack usable, so it is checked without one.
 		try { binding(message); } catch { return; }
 		note(message.id,attackEntry(message));

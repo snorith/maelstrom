@@ -1,7 +1,7 @@
 import { SYSTEM_ID } from "./constants.mjs";
 import { validateWoundOperation, sameValue, WoundOperationError } from "./wound-operations.mjs";
 import { woundRequestId } from "./wound-ids.mjs";
-import { commitWoundRequest, readWoundJournal, planRepair, legacyTokenWoundOverrides, repairEpoch, journalEntry, counterStands } from "./wound-journal.mjs";
+import { commitWoundRequest, readWoundJournal, planRepair, legacyTokenWoundOverrides, repairEpoch, journalEntry, counterStands, revisionId } from "./wound-journal.mjs";
 import { createWoundRevision, readWoundBaseline } from "./wound-database.mjs";
 import { escapeHTML } from "./display.mjs";
 
@@ -97,8 +97,11 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 	function checkConnection() {
 		if (cancelled || signal.aborted || !game.socket.connected || !isActiveGM()) throw codeError("retryableWrite");
 	}
+	// An unlinked token reads its base actor's records too, so it waits for those as well:
+	// its first change would snapshot a history that is being put back.
 	function untouched(uuid = actor.uuid) {
-		if (suspect.has(uuid)) throw codeError("retryableWrite");
+		const base = uuid.startsWith("Scene.") ? `Actor.${uuid.split(".").at(-1)}` : null;
+		if (suspect.has(uuid) || suspect.has(base)) throw codeError("retryableWrite");
 	}
 	checkConnection();
 	const deadline = Promise.withResolvers();
@@ -357,14 +360,6 @@ const onActor = (item) => item.parent?.documentName === "Actor";
 // Core reports a replaced or deleted field under an operator key.
 export const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => key.replace(/^(?:==|-=)/, "") === name);
 const sourcesOf = (actor, without = () => false) => Array.from(actor.items).filter((item) => !without(item)).map((item) => item._source ?? item);
-/** Whether these items make a readable history for the actor. */
-function reads(actor, sources) {
-	try {
-		readWoundJournal(sources, actor.uuid, actor.system._source.wounds, legacyTokenWoundOverrides(actor));
-		return true;
-	} catch { return false; }
-}
-
 const ofBase = (actor, id) => !!actor.parent?.baseActor?.items.has(id);
 /**
  * Remove a player-made item. Under an ID of a token's base actor it is a copy that hides the base
@@ -378,14 +373,25 @@ async function clearForged(actor, id) {
 }
 
 /**
+ * Whether records that no player made depend on this player-made one: it sits under the ID its
+ * revision belongs to (a duplicate under another ID does not), and one of `others` follows it in
+ * its history or was copied from it. Not whether the whole history reads, which damage to an
+ * unrelated record would fail whatever is done with this one.
+ */
+function reliedOn(actor, item, others) {
+	const record = journalEntry(item);
+	if (!record || item.id !== revisionId(record.scope, record.revision)) return false;
+	return others.map(journalEntry).some((entry) => entry
+		&& (entry.scope === record.scope ? entry.revision > record.revision : entry.parentScope === record.scope));
+}
+
+/**
  * Remove the item the player was seen to create, and only that one: by the time
  * this runs a GM's valid record may hold the same ID.
  */
 const removeForged = (item) => async () => {
 	const actor = item.parent;
 	if (actor.items.get(item.id) !== item || !witnessed.has(witnessKey(actor, item.id))) return null;
-	// It stays only when the history reads with it and would not without it and the player-made
-	// records after it: then valid records were built on it, and removing it would break them all.
 	// Its content may have been stripped while this waited: then it is no longer a record.
 	const record = journalEntry(item);
 	if (!record) return null;
@@ -397,12 +403,8 @@ const removeForged = (item) => async () => {
 	}
 	// Already judged: valid records were built on it. Damage elsewhere since must not undo that.
 	if (keptForged.has(witnessKey(actor, item.id))) return "tamperKept";
-	const { scope, revision } = record;
-	const fromHere = (other) => {
-		const entry = journalEntry(other);
-		return entry?.scope === scope && entry.revision >= revision && witnessed.has(witnessKey(actor, other.id));
-	};
-	if (reads(actor, sourcesOf(actor)) && !reads(actor, sourcesOf(actor, fromHere))) {
+	// It stays when valid records were built on it: removing it would break them all.
+	if (reliedOn(actor, item, sourcesOf(actor, (other) => witnessed.has(witnessKey(actor, other.id))))) {
 		keptForged.add(witnessKey(actor, item.id));
 		return "tamperKept";
 	}
@@ -468,37 +470,37 @@ function restoreDeleted(actor, waiting) {
 		// Deletions that arrive from here on wait for the next turn.
 		deleted.delete(actor.uuid);
 		const key = (item) => witnessKey(actor, item.id), source = (item) => item._source ?? item.toObject();
-		const results = new Map();
+		const results = new Map(), delta = actor.parent?.delta?.collections.items;
 		try {
-			const genuine = waiting.records.filter(({ forged }) => !forged), forgeries = waiting.records.filter(({ forged }) => forged);
-			// A forgery removed by its own author stays removed. Those that valid records were built on
-			// are put back like any other record: without them the rest cannot be read. That was settled
-			// when the record was kept. One never judged (no GM was active when it appeared) is needed
-			// when a record that is not a player's follows it in its history. Neither of those tests
-			// reads the whole history, which another damaged record would fail whatever is put back.
-			const restored = genuine.map(({ item }) => source(item));
-			const after = [...sourcesOf(actor, (other) => witnessed.has(key(other))), ...restored].map(journalEntry);
-			const followed = ({ scope, revision }) => after.some((entry) => entry && (entry.scope === scope ? entry.revision > revision : entry.parentScope === scope));
-			// Nor is one needed when the history reads without it: a stray duplicate stays deleted.
-			// A history that does not read decides nothing here, and leaves it to the test above.
-			const readable = forgeries.some(({ kept }) => !kept) && reads(actor, [...sourcesOf(actor), ...restored]);
-			const needed = forgeries.filter(({ item, kept }) => kept || !readable && followed(journalEntry(item)));
-			const delta = actor.parent?.delta?.collections.items;
-			for (const { item, forged, kept, userId } of [...genuine, ...needed]) {
+			// A record under an ID of a token's base actor is the base actor's, whatever was deleted there
+			// (the token's view of it, or a player's copy over it): the gap left behind is closed, and
+			// that alone. Nothing is created over the base actor's record.
+			const inherited = waiting.records.filter(({ item }) => ofBase(actor, item.id));
+			for (const { item, userId } of inherited) {
+				const occupied = actor.items.has(item.id) && !delta?.isTombstone(item.id) && delta?.manages(item.id);
+				if (occupied && !witnessed.has(key(item))) { results.set(userId, "tamperKept"); continue; }
+				if (occupied || delta?.isTombstone(item.id)) await clearForged(actor, item.id);
 				if (!results.has(userId)) results.set(userId, "tamperRestored");
-				if (delta?.isTombstone(item.id)) { await discardCopies(actor, [item.id]); continue; }
+			}
+			const own = waiting.records.filter((record) => !inherited.includes(record));
+			const genuine = own.filter(({ forged }) => !forged), forgeries = own.filter(({ forged }) => forged);
+			// A forgery removed by its own author stays removed, unless records no player made were
+			// built on it: those are put back like any other record. Each is judged by what follows
+			// it, not by whether the whole history reads, which another damaged record would fail
+			// whatever is put back. A stray duplicate under another ID is never needed.
+			const after = [...sourcesOf(actor, (other) => witnessed.has(key(other))), ...genuine.map(({ item }) => source(item))];
+			const needed = forgeries.filter(({ item, kept }) => kept || reliedOn(actor, item, after));
+			for (const { item, forged, userId } of [...genuine, ...needed]) {
+				if (!results.has(userId)) results.set(userId, "tamperRestored");
 				// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
 				if (actor.items.has(item.id)) {
 					if (!witnessed.has(key(item))) { results.set(userId, "tamperKept"); continue; }
 					await clearForged(actor, item.id);
-					// That showed the base actor's record again: nothing is created over it.
-					if (actor.items.has(item.id)) continue;
 				}
 				const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing(), keepId: true });
 				if (!made?.length) throw new Error("The record could not be put back.");
-				// It is still a record a player made.
-				if (forged) witnessed.add(key(item));
-				if (kept) keptForged.add(key(item));
+				// It is still a record a player made, and one that was judged: records depend on it.
+				if (forged) { witnessed.add(key(item)); keptForged.add(key(item)); }
 			}
 		} catch (error) {
 			console.error("Maelstrom | Could not undo a wound record changed outside the wound controls", error);

@@ -583,7 +583,11 @@ test("every biography saved by someone else during a write or an open question i
 		const sent = [], waiting = rounds.map((round) => [...round]);
 		let asked = 0;
 		foundry.applications.api.DialogV2 = { wait: async () => {
-			if (!asked++ && during !== undefined) sheet.actor.system.biography = during;
+			// Each of them is broadcast, as the server does; a plain string is only found in storage afterwards.
+			if (!asked++ && Array.isArray(during)) for (const other of during) {
+				sheet.actor.system.biography = other;
+				Hooks.callAll("updateActor", sheet.actor, { system: { biography: other } }, {}, "other");
+			} else if (asked === 1 && during !== undefined) sheet.actor.system.biography = during;
 			return answers.shift();
 		} };
 		sheet.actor.system = { biography: "old" };
@@ -617,6 +621,12 @@ test("every biography saved by someone else during a write or an open question i
 	// Someone saves while the question about the text found on opening is still open.
 	assert.deepEqual(await run({ answers: [null], during: "C" }), ["old<hr>C<hr>A", 1], "Keep Both keeps the text asked about and the one saved since");
 	assert.deepEqual(await run({ answers: ["mine"], during: "C" }), ["C<hr>A", 1], "Use Mine does not overwrite a text this user never saw");
+	// Two owners save while it is open: both are kept, or both left in place, not only the last.
+	assert.deepEqual(await run({ answers: [null], during: ["Ann", "Beth"] }), ["old<hr>Ann<hr>Beth<hr>A", 1]);
+	assert.deepEqual(await run({ answers: ["mine"], during: ["Ann", "Beth"] }), ["Ann<hr>Beth<hr>A", 1]);
+	// A text saved on top of the one asked about holds it already: it is not written twice.
+	assert.deepEqual(await run({ answers: [null], during: "old<hr>Y" }), ["old<hr>Y<hr>A", 1]);
+	assert.deepEqual(await run({ rounds: [["X", "X<hr>Y"]], answers: ["mine", null] }), ["X<hr>Y<hr>A", 2]);
 	assert.deepEqual(await run({ answers: [null] }), ["old<hr>A", 1]);
 	assert.deepEqual(await run({ answers: ["mine"] }), ["A", 1]);
 });

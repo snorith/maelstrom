@@ -447,3 +447,31 @@ of them a text kept by a save that failed and refused at the retry. A test now s
 The P3 is a limit, not fixed: if this client misses an update that
 changes an epoch (none was named that does so while connected), the next ordinary write by a player on
 that actor is reported as an epoch change. It is a wrong attribution in a warning.
+
+### Seventh outside review (2 January 2027)
+
+Two lists, eleven findings. All real, all fixed.
+
+- Wound records: whether a player-made record stays is decided by what was built on it (it sits under
+  the ID its revision belongs to, and a record no player made follows it), in `reliedOn`, for a changed
+  record and a deleted one alike. Reading the whole history decided it before, which unrelated damage
+  failed (the needed record was removed) and which one verdict for a whole batch got wrong (a stray
+  duplicate was recreated beside the needed record). A record judged needed on deletion is kept from
+  then on. A gap under an ID of a token's base actor is closed whatever was deleted there, a player's
+  own copy included. A token's commit waits while its base actor's records are being put back.
+- Card record: a withdrawal mark that never reached storage keeps the attack as recorded, so the attack
+  is not void after a handover; GM replacements are followed by what they name, not by chat order;
+  a message posted under a chosen ID is remembered and is void if an update makes it an attack.
+- Repair plan: a named parent among the token's own records is read as the token inherits it, so its
+  stored numbers and an earlier repair count there too.
+- Biography: saves by others are collected while either question is open, not read once afterwards;
+  texts of one answer that another of them already holds whole are not written twice.
+
+Limits:
+- The chosen IDs are remembered per client since it loaded: after the GM reloads, a message posted
+  under a chosen ID before the reload can still be made an attack by an update.
+- The token test shows the commit refused before anything is read; the retry after the restore is not
+  run, because the fixture cannot store a token's record.
+- A player-made record at the right ID whose content does not read, with GM records after it (possible
+  only when it replaced a deleted record while no GM was active), is now kept and reported, where it
+  was removed before. The history is broken either way, and repair deals with it.

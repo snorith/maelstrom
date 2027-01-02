@@ -184,18 +184,20 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 			// A text that merely contains an earlier one within its words is another text.
 			const keep = (texts) => {
 				const earlier = (biography.kept ?? []).filter((part) => !texts.some((whole) => holds(whole, part)));
-				biography.kept = [...texts, ...earlier].filter(Boolean);
+				biography.kept = [...texts, ...earlier];
 			};
+			// The texts of one answer, each once, without those another of them already holds whole.
+			const distinct = (texts) => [...new Set(texts)].filter((part, _index, all) => part && !all.some((whole) => whole !== part && holds(whole, part)));
 			if (stored !== biography.drawn && stored !== text) {
-				const replace = await this.#replaceBiography();
-				// Someone may have saved again while the question was open. Use Mine refuses the text it was
-				// asked about, not one saved since, which this user has not seen; Keep Both keeps each.
+				const [replace, during] = await this.#crossing(() => this.#replaceBiography());
+				// Others may have saved while the question was open, more than once. Use Mine refuses the text it
+				// was asked about, not those saved since, which this user has not seen; Keep Both keeps each.
 				const now = this.actor.system.biography;
 				// The stored text found when a save begins has succeeded everything stored before it, what an
 				// earlier save of this editor kept included: the answer about it decides that too. The same
 				// text can be asked about again after a save that failed, and refused the second time.
-				biography.kept = (replace ? (now === stored ? [] : [now]) : now === stored ? [stored] : [stored, now]).filter(Boolean);
-				merged.add(stored).add(now);
+				biography.kept = distinct([...(replace ? [] : [stored]), ...[...during, now].filter((other) => other !== stored)]);
+				for (const other of [stored, ...during, now]) merged.add(other);
 				stored = now;
 			}
 			for (let again = 0;;) {
@@ -217,14 +219,14 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				}
 				// Two owners can each save before seeing the other's text. The server keeps
 				// the later save, and that writer alone has seen both, so it is asked here.
-				const replace = await this.#replaceBiography();
-				// Someone may have saved again while the question was open: that text is kept too.
+				const [replace, during] = await this.#crossing(() => this.#replaceBiography());
+				// Others may have saved while the question was open: those texts are kept too.
 				const now = this.actor.system.biography;
-				if (replace && now === saved) break;
-				// Use Mine discards the texts that were asked about, but not one saved since, which this user has not seen.
-				const unseen = now === saved || crossed.includes(now) ? [] : [now];
-				for (const other of [...crossed, now]) merged.add(other);
-				keep(replace ? unseen : [...fresh, ...unseen]);
+				// Use Mine discards the texts that were asked about, but not those saved since, which this user has not seen.
+				const unseen = [...during, now].filter((other) => other !== saved && !crossed.includes(other));
+				if (replace && now === saved && !unseen.length) break;
+				for (const other of [...crossed, ...during, now]) merged.add(other);
+				keep(distinct(replace ? unseen : [...fresh, ...unseen]));
 				stored = now;
 			}
 			biography.unsent = false;
@@ -254,6 +256,14 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 	 * order it arrived: the last alone would lose what an earlier owner wrote.
 	 */
 	async #storeBiography(text) {
+		return (await this.#crossing(() => untilDisconnect(() => this.actor.update({ system: { biography: text } }))))[1];
+	}
+
+	/**
+	 * Run a task, a write or an open question, and collect the biographies other owners save
+	 * meanwhile. Reading the stored text once afterwards would show only the last of them.
+	 */
+	async #crossing(task) {
 		const crossed = [];
 		const hook = Hooks.on("updateActor", (actor, changes, _options, userId) => {
 			if (actor.uuid !== this.actor.uuid || userId === game.user.id || changes?.system?.biography === undefined) return;
@@ -262,9 +272,8 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 			if (crossed.includes(other)) crossed.splice(crossed.indexOf(other), 1);
 			crossed.push(other);
 		});
-		try { await untilDisconnect(() => this.actor.update({ system: { biography: text } })); }
+		try { return [await task(), crossed]; }
 		finally { Hooks.off("updateActor", hook); }
-		return crossed;
 	}
 
 	/** The stored biography changed while this user was editing it. Closing the dialog keeps both. */
