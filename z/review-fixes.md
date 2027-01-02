@@ -481,3 +481,10 @@ written). The agent relaying it found what Codex missed: `reliedOn` also counted
 the record's own (`parentScope`), so a player's record placed in a base actor's history on a token
 that has its own history was kept, with a GM active. A copied history starts from its own first record
 and needs nothing of its parent's, so that arm is gone.
+
+Codex's second pass (on `84a009f`; NOT READY on one doc finding, fixed; code judged sound; tests run,
+157 pass on both cores; no reproduction script): README_DEV.md still described the whole-history rule.
+Limit, older than this round and inherent (noted by the agent relaying it): what a player made is
+known per session, so a record a player created before the GM's window loaded counts as one no player
+made. A player who plants a later revision then, and the one before it with the GM active, has the
+second kept, with a warning. The earlier whole-history rule kept it too.

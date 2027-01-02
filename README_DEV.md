@@ -130,9 +130,13 @@ again. It has no time limit: a deletion that is only slow could land on later re
 repair; the resulting gap fails closed and can be repaired again.
 
 Item `_preCreate` refuses journal records that the coordinator did not propose. A modified client can
-skip that check, so the active GM also removes a record its client saw a player create, unless the
-history reads with it and would not without it (valid records were built on it): then it only warns. If no GM is connected
-at the time, nothing removes it. A record kept this way is put back if its author deletes it.
+skip that check, so the active GM also removes a record its client saw a player create, unless valid
+records were built on it: it sits under the ID its revision belongs to, and a later record of the same
+history that this client did not see a player create follows it. Then it only warns. Whether the whole
+history reads is not asked, since unrelated damage would fail that. A player-made copy over a record of
+a token's base actor is never kept. If no GM is connected at the time, nothing removes it. A record
+kept this way is put back if its author deletes it. What a player made is known only for the session:
+a record created before the GM's window loaded counts as one no player made.
 Every removal is checked afterwards, because core returns normally when a module refuses a deletion.
 
 Direct numeric `actor.update()` is rejected once the actor has journal records.
