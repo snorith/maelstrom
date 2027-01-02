@@ -620,3 +620,34 @@ test("every biography saved by someone else during a write or an open question i
 	assert.deepEqual(await run({ answers: [null] }), ["old<hr>A", 1]);
 	assert.deepEqual(await run({ answers: ["mine"] }), ["A", 1]);
 });
+
+test("a save that begins from someone else's text asks about that text, which has succeeded what was kept before", async () => {
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	for (const [answer, expected] of [["mine", "C"], [null, "Y<hr>C"]]) {
+		const { sheet } = fixture();
+		const answers = ["mine", null, answer];
+		let crossing = "X";
+		foundry.applications.api.DialogV2 = { wait: async () => answers.shift() };
+		sheet.actor.system = { biography: "old" };
+		sheet.actor.update = async ({ system }) => {
+			if (crossing !== undefined) {
+				sheet.actor.system.biography = crossing;
+				Hooks.callAll("updateActor", sheet.actor, { system: { biography: crossing } }, {}, "other");
+				crossing = undefined;
+			}
+			sheet.actor.system.biography = system.biography;
+		};
+		const handlers = {}, field = { name: "system.biography", value: "old", matches: () => true, hasAttribute: () => false };
+		sheet.element = { addEventListener: (name, fn) => { handlers[name] = fn; } };
+		await sheet._onFirstRender({}, {});
+		handlers.open({ target: field });
+		const save = async (value) => { field.value = value; sheet._onChangeForm({}, { target: field }); for (let turn = 0; turn < 8; turn++) await settle(); };
+		// Keep Both for the other owner's X. The editor stays open.
+		await save("A");
+		assert.equal(sheet.actor.system.biography, "X<hr>A");
+		// Another owner then stores Y, and this user saves again.
+		sheet.actor.system.biography = "Y";
+		await save("C");
+		assert.equal(sheet.actor.system.biography, expected, answer ? "Use Mine" : "Keep Both");
+	}
+});

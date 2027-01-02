@@ -178,11 +178,22 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 			const before = () => (biography.kept ?? []).map((kept) => `${kept}<hr>`).join("");
 			// Whether a text holds another whole, between rules: the other owner may have saved on top of it.
 			const holds = (whole, part) => `<hr>${whole}<hr>`.includes(`<hr>${part}<hr>`);
+			// What Keep Both kept earlier stays kept, unless a newer text already holds it whole. Use Mine
+			// refuses the text it was asked about, not what was accepted before: else the result would
+			// depend on whether the other save landed before this one's write or after it.
+			// A text that merely contains an earlier one within its words is another text.
+			const keep = (texts) => {
+				const earlier = (biography.kept ?? []).filter((part) => !texts.some((whole) => holds(whole, part)));
+				biography.kept = [...texts, ...earlier].filter(Boolean);
+			};
 			if (stored !== biography.drawn && stored !== text) {
 				const replace = await this.#replaceBiography();
 				// Someone may have saved again while the question was open. Use Mine refuses the text it was
 				// asked about, not one saved since, which this user has not seen; Keep Both keeps each.
 				const now = this.actor.system.biography;
+				// The stored text found when a save begins has succeeded everything stored before it, what an
+				// earlier save of this editor kept included: the answer about it decides that too. The same
+				// text can be asked about again after a save that failed, and refused the second time.
 				biography.kept = (replace ? (now === stored ? [] : [now]) : now === stored ? [stored] : [stored, now]).filter(Boolean);
 				merged.add(stored).add(now);
 				stored = now;
@@ -212,15 +223,8 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				if (replace && now === saved) break;
 				// Use Mine discards the texts that were asked about, but not one saved since, which this user has not seen.
 				const unseen = now === saved || crossed.includes(now) ? [] : [now];
-				const kept = replace ? unseen : [...fresh, ...unseen];
-				// What Keep Both kept earlier stays kept, unless a newer text already holds it whole. Use Mine
-				// refuses the text it was asked about, not what was accepted before: else the result would
-				// depend on whether the other save landed before this one's write or after it.
-				// A text that merely contains an earlier one within its words is another text.
-				const earlier = (biography.kept ?? []).filter((part) => !kept.some((whole) => holds(whole, part)));
 				for (const other of [...crossed, now]) merged.add(other);
-				// Nothing precedes this user's text when what was kept is empty.
-				biography.kept = [...kept, ...earlier].filter(Boolean);
+				keep(replace ? unseen : [...fresh, ...unseen]);
 				stored = now;
 			}
 			biography.unsent = false;

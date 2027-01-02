@@ -437,3 +437,13 @@ earlier kept biography was dropped when a later text merely contained it as a su
 texts at every rule, regrouping a kept text that held a rule of its own. What was kept is now a list of
 whole texts; an earlier one is dropped only when a newer text holds it whole, between rules. Codex's look at the epoch comparison was shallow (the relay's assessment): stale
 values from an update that fires no hook on this client were not examined.
+
+Codex's third pass (NOT READY on one P2, not changed; one P3 recorded; tests run, 151 pass): a text
+kept earlier is dropped when the next save of the same editor begins from someone else's text and the
+user answers Use Mine. That is the intended rule, and an existing test already held it (`mine 3`): the
+stored text found when a save begins has succeeded everything stored before it, so the answer about it
+covers what was kept before. Carrying the kept text forward there was tried and broke two cases, one
+of them a text kept by a save that failed and refused at the retry. A test now states the rule.
+The P3 is a limit, not fixed: if this client misses an update that
+changes an epoch (none was named that does so while connected), the next ordinary write by a player on
+that actor is reported as an epoch change. It is a wrong attribution in a warning.
