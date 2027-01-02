@@ -379,7 +379,7 @@ async function clearForged(actor, id) {
  * and reads without this one. Nor does it matter whether the whole history reads, which damage to
  * an unrelated record would fail whatever is done with this one.
  */
-function reliedOn(actor, item, others) {
+function reliedOn(item, others) {
 	const record = journalEntry(item);
 	if (!record || item.id !== revisionId(record.scope, record.revision)) return false;
 	return others.map(journalEntry).some((entry) => entry?.scope === record.scope && entry.revision > record.revision);
@@ -404,7 +404,7 @@ const removeForged = (item) => async () => {
 	// Already judged: valid records were built on it. Damage elsewhere since must not undo that.
 	if (keptForged.has(witnessKey(actor, item.id))) return "tamperKept";
 	// It stays when valid records were built on it: removing it would break them all.
-	if (reliedOn(actor, item, sourcesOf(actor, (other) => witnessed.has(witnessKey(actor, other.id))))) {
+	if (reliedOn(item, sourcesOf(actor, (other) => witnessed.has(witnessKey(actor, other.id))))) {
 		keptForged.add(witnessKey(actor, item.id));
 		return "tamperKept";
 	}
@@ -489,7 +489,7 @@ function restoreDeleted(actor, waiting) {
 			// it, not by whether the whole history reads, which another damaged record would fail
 			// whatever is put back. A stray duplicate under another ID is never needed.
 			const after = [...sourcesOf(actor, (other) => witnessed.has(key(other))), ...genuine.map(({ item }) => source(item))];
-			const needed = forgeries.filter(({ item, kept }) => kept || reliedOn(actor, item, after));
+			const needed = forgeries.filter(({ item, kept }) => kept || reliedOn(item, after));
 			for (const { item, forged, userId } of [...genuine, ...needed]) {
 				if (!results.has(userId)) results.set(userId, "tamperRestored");
 				// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
