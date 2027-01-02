@@ -210,7 +210,8 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				const crossed = await this.#storeBiography(saved);
 				// Core also returns normally when a hook refuses the update.
 				if (!crossed.length && saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
-				biography.wrote = saved;
+				// Only a write seen in storage: one that was refused while someone else's save arrived is not this editor's.
+				if (this.actor.system.biography === saved) biography.wrote = saved;
 				// Those this user has not answered for yet. Several owners can save during one write.
 				const fresh = crossed.filter((other) => other !== saved && other !== stored && !merged.has(other));
 				const last = crossed.at(-1);
