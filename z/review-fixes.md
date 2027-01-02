@@ -475,3 +475,9 @@ Limits:
 - A player-made record at the right ID whose content does not read, with GM records after it (possible
   only when it replaced a deleted record while no GM was active), is now kept and reported, where it
   was removed before. The history is broken either way, and repair deals with it.
+
+Codex on `65841c5` (READY, no findings; it ran the tests, 157 pass on both cores; no reproductions
+written). The agent relaying it found what Codex missed: `reliedOn` also counted a history copied from
+the record's own (`parentScope`), so a player's record placed in a base actor's history on a token
+that has its own history was kept, with a GM active. A copied history starts from its own first record
+and needs nothing of its parent's, so that arm is gone.

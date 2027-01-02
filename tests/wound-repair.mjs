@@ -871,6 +871,16 @@ test("a token waits for its base actor's records, and a deleted copy over one le
 	await Promise.all([removal, service.recordDeleted(copy, {}, "player")]);
 	assert.equal(state(token).wounds[0], 4, "the base actor's record shows through again");
 	assert.ok(warnings.length > 0);
+	// The token has a history of its own, copied from its base actor's. A player's record placed in
+	// the base actor's history on the token, after its newest, is not needed by that copy: it is removed.
+	const forked = makeActor("Scene.s.Token.fork.Actor.wb", { base });
+	forked.add(record({ items: base.items, uuid: forked.uuid, system: forked.system, parent: forked.parent }, 7));
+	assert.equal(state(forked).wounds[0], 7);
+	warnings.length = 0;
+	await service.recordCreated(forked.add(record(base, 40)), {}, "player");
+	assert.match(warnings.pop(), /has been removed/);
+	assert.equal(forked.own.size, 1);
+	assert.equal(state(forked).wounds[0], 7);
 	// The base actor's newest record is deleted, and the token makes its first change before it is back.
 	// The change is told to wait before anything is read: a first record made now would snapshot the
 	// shortened history for good. (This fixture cannot store a token's record, so the retry is not run.)

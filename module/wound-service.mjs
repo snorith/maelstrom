@@ -375,14 +375,14 @@ async function clearForged(actor, id) {
 /**
  * Whether records that no player made depend on this player-made one: it sits under the ID its
  * revision belongs to (a duplicate under another ID does not), and one of `others` follows it in
- * its history or was copied from it. Not whether the whole history reads, which damage to an
- * unrelated record would fail whatever is done with this one.
+ * its own history. A history copied from it does not count: that starts from its own first record
+ * and reads without this one. Nor does it matter whether the whole history reads, which damage to
+ * an unrelated record would fail whatever is done with this one.
  */
 function reliedOn(actor, item, others) {
 	const record = journalEntry(item);
 	if (!record || item.id !== revisionId(record.scope, record.revision)) return false;
-	return others.map(journalEntry).some((entry) => entry
-		&& (entry.scope === record.scope ? entry.revision > record.revision : entry.parentScope === record.scope));
+	return others.map(journalEntry).some((entry) => entry?.scope === record.scope && entry.revision > record.revision);
 }
 
 /**
