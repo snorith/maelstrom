@@ -612,6 +612,8 @@ test("every biography saved by someone else during a write or an open question i
 	assert.deepEqual(await run({ rounds: [["X"], ["X", "Z"]], answers: ["mine", null, "mine"] }), ["X<hr>A", 3]);
 	// A later text that merely contains one kept earlier does not stand in for it.
 	assert.deepEqual(await run({ rounds: [["B"], ["Bob"]], answers: ["mine", null, null] }), ["Bob<hr>B<hr>A", 3]);
+	// A kept text that holds a rule of its own stays whole, beside a later one that shares a part of it.
+	assert.deepEqual(await run({ rounds: [["P<hr>Q"], ["P<hr>R"]], answers: ["mine", null, null] }), ["P<hr>R<hr>P<hr>Q<hr>A", 3]);
 	// Someone saves while the question about the text found on opening is still open.
 	assert.deepEqual(await run({ answers: [null], during: "C" }), ["old<hr>C<hr>A", 1], "Keep Both keeps the text asked about and the one saved since");
 	assert.deepEqual(await run({ answers: ["mine"], during: "C" }), ["C<hr>A", 1], "Use Mine does not overwrite a text this user never saw");
