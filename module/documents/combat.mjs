@@ -281,7 +281,11 @@ function selectedDefence(message,target) {
 	const recorded = records()[message.id]?.defence, gmOnly = gmOnlyDefence(message,target);
 	// A defence withdrawn after it was rolled is not rolled again by its player,
 	// and no other card takes the place of the one the GM recorded.
+	// A card withdrawn as the defence of one attack is no defence of another: its author can point it
+	// at a second attack, where nothing was recorded for it.
+	const withdrawn = new Set(Object.values(records()).map(entry => entry?.defence?.warned && entry.defence.id));
 	const replies = Array.from(game.messages.values()).filter(reply => {
+		if (withdrawn.has(reply.id)) return false;
 		if (gmOnly ? !reply.author?.isGM : recorded && card(reply)?.replaces === undefined && reply.id !== recorded.id) return false;
 		return qualifies(reply,message,target) && reply.isContentVisible;
 	});

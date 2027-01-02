@@ -174,7 +174,8 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   Core redraws discard typed text: `_preSyncPartState`/`_syncPartState` carry unsaved fields
   over (`module/apps/unsaved-text.mjs`, shared with the item sheets), and wound numbers have separate drafts. A native `change` can fire while core
   replaces a focused input, so check the render state before acting on one. The biography is
-  saved only by its own editor (`#saveBiography`), never with the rest of the form. Limited viewers get only the header part.
+  saved only by its own editor (`#saveBiography`), never with the rest of the form. Saves by others are collected while it writes
+  or asks (the same user's other window counts as another), and what it stored itself is not asked about. Limited viewers get only the header part.
 - **Dialogs**: `DialogV2` only (`module/apps/modifiers-dialog.mjs` uses
   `DialogV2.wait` with `rejectClose: false` so dismissal = cancel).
 

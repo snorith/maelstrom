@@ -1109,3 +1109,22 @@ test("a message posted under a chosen ID cannot be made a usable attack by an up
 	game.user=t.foe;
 	assert.ok(t.button(other));
 });
+test("a defence withdrawn from one attack cannot be pointed at another",async () => {
+	const t=table();
+	t.dice.push(40);
+	const first=await t.attack();
+	t.dice.push(40);
+	const second=await t.attack();
+	const bad=await t.defend(first,90,t.foe);
+	// Its author points it at the second attack.
+	bad.flags.maelstrom.exchange.parent=second.id;
+	await t.change(bad,{flags:{maelstrom:{exchange:{parent:second.id}}}},"foe");
+	assert.match(t.warnings.pop() ?? "",/Bob deleted or changed a defence roll for b/);
+	game.user=t.gm;
+	assert.equal(t.button(bad),undefined,"the card is no defence of the second attack");
+	assert.equal(game.settings.get(null,"exchangeLedger")[second.id].defence,undefined);
+	// The second attack was never defended: its defender still can.
+	game.user=t.foe;
+	assert.ok(t.button(second));
+	assert.equal(t.button(first),undefined,"and gets no second roll against the first");
+});

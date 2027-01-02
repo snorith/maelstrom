@@ -488,3 +488,31 @@ Limit, older than this round and inherent (noted by the agent relaying it): what
 known per session, so a record a player created before the GM's window loaded counts as one no player
 made. A player who plants a later revision then, and the one before it with the GM active, has the
 second kept, with a warning. The earlier whole-history rule kept it too.
+
+### Eighth outside review (2 January 2027)
+
+Two lists, nine findings. All real, all fixed.
+
+- A GM's ordinary write through a token's delta (a biography, an attribute) forgot which records
+  players had made there and which were kept. Only a GM's replacement of the token's items does now.
+- A copy over a base actor's record that was stripped of its content and then deleted left a gap: the
+  deletion is now handled when the ID is a base actor's record, whatever the deleted item held.
+- A flag of another module holding the text "maelstrom" was reported as a changed wound record. The
+  written paths decide now, not the values.
+- `sourcesOf` had a default nobody used.
+- A malformed dependency (`requires` with no actor) threw inside the commit and was retried for ever,
+  blocking the character. It is refused before the request is saved (`invalidRequest`), and the commit
+  no longer reads an actor name from one.
+- A defence withdrawn from one attack and pointed at another by its author was accepted there. A
+  withdrawn card is no defence of any attack.
+- Repair plan: a repaired token's copy still inherits from the token it was copied from; only a base
+  actor's history is set aside for a repaired token.
+- Biography: the crossing hook ignored every update by the same user, so two windows of one account
+  overwrote each other silently. A window's own write is now told by a mark in the update's options
+  (if core did not hand the mark back, the echo would equal the text just saved and be ignored anyway).
+  A save that failed after an earlier write of its own asked about that write as if it were someone
+  else's and dropped what had been kept; its own last write is remembered.
+
+Limits: that core hands a custom update option back to every client's hook was not run live. The
+stripped-copy and malformed-dependency cases share a test with an earlier assertion, so they were not
+seen failing on their own.

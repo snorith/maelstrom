@@ -578,7 +578,7 @@ test("every biography saved by someone else during a write or an open question i
 	const settle = () => new Promise((resolve) => setImmediate(resolve));
 	// `rounds` are the other owners' texts that land before each of this client's writes; `during`
 	// is one saved while the first question is open. The first answer is for the text stored before the editor opened.
-	const run = async ({ rounds = [], answers, during }) => {
+	const run = async ({ rounds = [], answers, during, user = "other" }) => {
 		const { sheet } = fixture();
 		const sent = [], waiting = rounds.map((round) => [...round]);
 		let asked = 0;
@@ -594,7 +594,7 @@ test("every biography saved by someone else during a write or an open question i
 		sheet.actor.update = async ({ system }) => {
 			for (const text of waiting.shift() ?? []) {
 				sheet.actor.system.biography = text;
-				Hooks.callAll("updateActor", sheet.actor, { system: { biography: text } }, {}, "other");
+				Hooks.callAll("updateActor", sheet.actor, { system: { biography: text } }, {}, user);
 			}
 			sent.push(system.biography); sheet.actor.system.biography = system.biography;
 		};
@@ -607,6 +607,8 @@ test("every biography saved by someone else during a write or an open question i
 		for (let turn = 0; turn < 12; turn++) await settle();
 		return [sheet.actor.system.biography, asked];
 	};
+	// The same user's other window is someone else here: its save is asked about like any other.
+	assert.deepEqual(await run({ rounds: [["Ann"]], answers: ["mine", null], user: game.user.id }), ["Ann<hr>A", 2]);
 	// Two owners save during one write. One question, and Keep Both keeps each of them.
 	assert.deepEqual(await run({ rounds: [["Ann", "Beth"]], answers: ["mine", null] }), ["Ann<hr>Beth<hr>A", 2]);
 	assert.deepEqual(await run({ rounds: [["Ann", "Beth"]], answers: ["mine", "mine"] }), ["A", 2]);
@@ -660,4 +662,41 @@ test("a save that begins from someone else's text asks about that text, which ha
 		await save("C");
 		assert.equal(sheet.actor.system.biography, expected, answer ? "Use Mine" : "Keep Both");
 	}
+});
+
+test("a save that failed after a write of its own is tried again with what it had kept", async () => {
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	const { sheet } = fixture();
+	const answers = ["mine", null, null], crossings = ["B", "C"], errors = [], sent = [];
+	let asked = 0, refuse = 3;
+	foundry.applications.api.DialogV2 = { wait: async () => { asked++; return answers.shift(); } };
+	ui.notifications.error = (text) => errors.push(text);
+	const log = console.error; console.error = () => {};
+	sheet.actor.system = { biography: "old" };
+	sheet.actor.update = async ({ system }) => {
+		// A hook refuses the third write, the merged one, and core returns normally.
+		if (sent.push(system.biography) === refuse) return;
+		const other = crossings.shift();
+		if (other !== undefined) {
+			sheet.actor.system.biography = other;
+			Hooks.callAll("updateActor", sheet.actor, { system: { biography: other } }, {}, "other");
+		}
+		sheet.actor.system.biography = system.biography;
+	};
+	const handlers = {}, field = { name: "system.biography", value: "old", matches: () => true, hasAttribute: () => false };
+	sheet.element = { addEventListener: (name, fn) => { handlers[name] = fn; } };
+	sheet.render = async () => {};
+	await sheet._onFirstRender({}, {});
+	handlers.open({ target: field });
+	field.value = "A";
+	sheet._onChangeForm({}, { target: field });
+	for (let turn = 0; turn < 12; turn++) await settle();
+	assert.deepEqual([sheet.actor.system.biography, errors.length], ["B<hr>A", 1], "the merged write was refused and reported");
+	// Closing the editor saves the text again. The stored text is this editor's own earlier write.
+	refuse = 0;
+	handlers.close({ target: field });
+	for (let turn = 0; turn < 12; turn++) await settle();
+	console.error = log;
+	assert.equal(sheet.actor.system.biography, "C<hr>B<hr>A", "both accepted versions are still there, once each");
+	assert.equal(asked, 3, "its own write is not asked about");
 });

@@ -75,9 +75,10 @@ async function readJournal(actor) {
  * record: `{ actor, event, counter }`. It travels beside the operation, which
  * is stored and replayed and so keeps its shape.
  */
+const validRequires = (requires) => [requires?.actor, requires?.event, requires?.counter].every((value) => typeof value === "string" && value.length <= 256);
 export async function dependencyStands(requires) {
 	if (requires === undefined || requires === null) return true;
-	if (![requires.actor, requires.event, requires.counter].every((value) => typeof value === "string" && value.length <= 256)) return false;
+	if (!validRequires(requires)) return false;
 	const actor = await resolveActor(requires.actor);
 	if (!actor) return false;
 	// Read from storage, like the commit itself: this client's copy can lag behind an undo.
@@ -136,9 +137,11 @@ async function commitAttempt(actor, request, epoch, signal, requires) {
 				// The other character's history is not read while a record of it is being put back:
 				// shortened by a deletion it can read as valid, with the undo of the parent attack gone
 				// or the attack itself gone. Either answer would be wrong, so the request is tried again.
-				if (requires) untouched(requires.actor);
+				// A malformed dependency names no actor to wait for: it does not stand, and the request ends.
+				const named = requires && validRequires(requires);
+				if (named) untouched(requires.actor);
 				const standing = await dependencyStands(requires);
-				if (requires) untouched(requires.actor);
+				if (named) untouched(requires.actor);
 				return standing;
 			},
 			clear: async (id) => {
@@ -359,7 +362,7 @@ const byGM = (userId) => !!game.users.get(userId)?.isGM;
 const onActor = (item) => item.parent?.documentName === "Actor";
 // Core reports a replaced or deleted field under an operator key.
 export const writesKey = (changes, name) => Object.keys(changes ?? {}).some((key) => key.replace(/^(?:==|-=)/, "") === name);
-const sourcesOf = (actor, without = () => false) => Array.from(actor.items).filter((item) => !without(item)).map((item) => item._source ?? item);
+const sourcesOf = (actor, without) => Array.from(actor.items).filter((item) => !without(item)).map((item) => item._source ?? item);
 const ofBase = (actor, id) => !!actor.parent?.baseActor?.items.has(id);
 /**
  * Remove a player-made item. Under an ID of a token's base actor it is a copy that hides the base
@@ -428,10 +431,15 @@ export function recordCreated(item, _options, userId) {
 export function recordUpdated(item, changes, _options, userId) {
 	if (!onActor(item) || byGM(userId) || !isActiveGM()) return;
 	// A whole-flags replacement says nothing of what was there, so an item known as a record counts too.
-	const flags = Object.entries(changes ?? {}).filter(([key]) => key.replace(/^(?:==|-=)/, "") === "flags");
-	const touched = flags.some(([key, value]) => /maelstrom/.test(key + JSON.stringify(value ?? null)));
+	// The system's own flags, by the paths written and not by what the values say: another module's
+	// flag may hold any text. A replacement of all the flags counts when it leaves some of the system's.
+	const written = writtenPaths(changes), own = `flags.${SYSTEM_ID}`;
+	const touched = written.some((path) => path === own || path.startsWith(`${own}.`))
+		|| (touches(written, own) && item.flags?.[SYSTEM_ID] !== undefined);
 	const record = journalEntry(item);
-	if (!record && !touched && !(flags.length && wasRecord(item.parent, item.id))) return;
+	// An empty replacement of the flags writes no path, and still empties a record.
+	const flags = writesKey(changes, "flags") || touches(written, "flags");
+	if (!record && !touched && !(flags && wasRecord(item.parent, item.id))) return;
 	if (record && witnessed.has(witnessKey(item.parent, item.id))) return undoTamper(item.parent, userId, removeForged(item));
 	warnTamper("tamperUnknown", item.parent, userId);
 }
@@ -452,7 +460,10 @@ export function recordDeleted(item, _options, userId) {
 	const kept = keptForged.delete(witnessKey(actor, item.id));
 	if (byGM(userId)) return;
 	const forged = witnessed.delete(witnessKey(actor, item.id));
-	if (!journalEntry(item) || !isActiveGM()) return;
+	// A copy over a base actor's record may have been stripped of its content before it was deleted:
+	// the gap it leaves is in the base actor's history all the same.
+	const inherited = ofBase(actor, item.id) && journalEntry(actor.parent.baseActor.items.get(item.id));
+	if (!(journalEntry(item) || inherited) || !isActiveGM()) return;
 	let waiting = deleted.get(actor.uuid);
 	if (!waiting) {
 		deleted.set(actor.uuid, waiting = { records: [] });
@@ -552,7 +563,9 @@ export function tokenUpdated(token, changes, _options, userId) {
 	if (!written.length) return;
 	// The epoch of its actor is read again: the delta holds it.
 	if (!token.actorLink && token.actor) epochs.set(token.actor.uuid, epochOf(token.actor));
-	if (byGM(userId)) return forgetWitnessed(token.uuid);
+	// A GM's replacement of the token's items leaves nothing known of what players made there.
+	// Its other writes (a biography, an attribute) change none of that.
+	if (byGM(userId)) return void (touches(written, "delta.items") && forgetWitnessed(token.uuid));
 	// A token's other differences from its actor (a biography, an attribute) are written this way too.
 	// Only the items, the stored wound numbers and the system's own flags (the repair epoch) bear on the history.
 	const wounds = ["delta.items", ...WOUND_NUMBERS.map((part) => `delta.${part}`), `delta.flags.${SYSTEM_ID}`].some((part) => touches(written, part));
@@ -695,6 +708,8 @@ export async function submitWoundOperation(actor, operation, { requires } = {}) 
 	if (isCompendium(actor.uuid)) throw codeError("unsupportedActor");
 	if (operation.type === "encounter" && !game.user.isGM) throw codeError("permissionDenied");
 	if (unresolved.has(actor.uuid)) throw codeError("pending");
+	// Checked before it is saved: a saved request is sent again until it is answered.
+	if (requires !== undefined && requires !== null && !validRequires(requires)) throw codeError("invalidRequest");
 	const request = { protocol: PROTOCOL, id: woundRequestId(), actorUuid: actor.uuid, operation, epoch: epochOf(actor),
 		...(requires ? { requires } : {}) };
 	unresolved.set(actor.uuid, request);

@@ -219,7 +219,8 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 		// ancestor's, and adopting it would store wounds that were never this character's.
 		const base = named?.items ?? inherited.filter((item) => journalEntry(item).scope === parent);
 		// A token repaired before takes nothing from its base actor: what it gets is its stored numbers.
-		if (!base.length || overrides?.repaired) return stored;
+		// From another token's history a repaired copy still inherits, as `inheritedHead` has it.
+		if (!base.length || (overrides?.repaired && overrides.baseScopes.includes(parent))) return stored;
 		try { return { state: readWoundJournal(base, scope, baseline, overrides).state, ...(overridden(parent) && { uncertain: true }) }; }
 		catch { return stored; }
 	}

@@ -200,6 +200,14 @@ test("repair follows the broken history's own ancestor, not the stream with the 
 	assert.deepEqual([both.state.wounds[0], both.uncertain], [0, true]);
 	const one = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), bloodloss: true });
 	assert.deepEqual([one.state.wounds[0], !!one.uncertain], [2, false]);
+	// A copy of a repaired token inherits from the token it was copied from, not from the base actor.
+	// Broken, it is repaired to that token's wounds, as it read before.
+	const was = { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true };
+	const original = chain(token("o", "b2"), [3], base, was), twin = chain(token("o2", "b2"), [6], [...base, ...original], was);
+	assert.equal(journalEntry(twin[0]).parentScope, token("o", "b2"));
+	twin[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
+	const twinPlan = planRepair([...original, ...twin], base, token("o2", "b2"), baseline, was);
+	assert.deepEqual([twinPlan.state.wounds[0], !!twinPlan.uncertain], [3, false]);
 	// The same when the named history is among the token's own records: its stored wounds stand over
 	// it, and a token repaired before takes nothing from it.
 	const kept = { wounds: [5, ...Array(10).fill(0)], bloodloss: 0 };

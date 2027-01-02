@@ -345,7 +345,8 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	}
 	const other = hollow.add({ _id: "rope", type: "equipment", name: "Rope" });
 	await service.recordUpdated(other, { flags: { other: { x: 1 } } }, {}, "player");
-	assert.equal(warnings.length, 0, "another module's flag on an ordinary item is not reported");
+	await service.recordUpdated(other, { flags: { other: { label: "maelstrom" } } }, {}, "player");
+	assert.equal(warnings.length, 0, "another module's flag on an ordinary item is not reported, whatever text it holds");
 	hollow.own.delete(other.id);
 	assert.equal(state(hollow).wounds[0], 2);
 	await service.submitWoundOperation(hollow, set(4, 2));
@@ -898,4 +899,53 @@ test("a token waits for its base actor's records, and a deleted copy over one le
 	t.mock.timers.reset();
 	assert.equal(state(base).wounds[0], 4);
 	assert.equal(state(token).wounds[0], 4);
+});
+
+test("a GM's ordinary token edit forgets nothing, a stripped copy still leaves a gap to close, and a malformed dependency ends", async () => {
+	// A player-made record on a token, unjudged. A GM then edits the token's biography through its delta.
+	const actor = makeActor("Scene.s.Token.gmw.Actor.gmw");
+	users.activeGM = null;
+	const forged = actor.add(record(actor, 5));
+	await service.recordCreated(forged, {}, "player");
+	users.activeGM = gm;
+	const onToken = { uuid: "Scene.s.Token.gmw", actorLink: false, actor };
+	service.tokenUpdated(onToken, { delta: { system: { biography: "x" } } }, {}, "gm");
+	warnings.length = 0;
+	forged.name = "y";
+	await service.recordUpdated(forged, { name: "y" }, {}, "player");
+	assert.match(warnings.pop(), /has been removed/, "it is still known as a record a player made");
+	assert.equal(actor.own.size, 0);
+	// A GM's replacement of the token's items does forget.
+	users.activeGM = null;
+	const second = actor.add(record(actor, 5));
+	await service.recordCreated(second, {}, "player");
+	users.activeGM = gm;
+	service.tokenUpdated(onToken, { delta: { items: [] } }, {}, "gm");
+	second.name = "y";
+	await service.recordUpdated(second, { name: "y" }, {}, "player");
+	assert.match(warnings.pop(), /cannot be put back automatically/);
+
+	// A player's copy over the newest base record is stripped of its content, then deleted.
+	const base = makeActor("Actor.sb");
+	for (const value of [2, 4]) base.add(record(base, value));
+	const token = makeActor("Scene.s.Token.strip.Actor.sb", { base });
+	const newest = Array.from(base.items).at(-1);
+	users.activeGM = null;
+	const copy = token.add(newest.toObject());
+	await service.recordCreated(copy, {}, "player");
+	users.activeGM = gm;
+	delete copy.flags;
+	token.own.delete(copy.id);
+	token.drop(copy.id);
+	assert.equal(state(token).wounds[0], 2);
+	warnings.length = 0;
+	await service.recordDeleted(copy, {}, "player");
+	assert.equal(state(token).wounds[0], 4, "the base actor's record shows through again");
+	assert.equal(warnings.length, 1);
+
+	// A dependency that names no actor is refused before the request is saved, so nothing is left pending.
+	const plain = makeActor("Actor.dep");
+	await assert.rejects(service.submitWoundOperation(plain, set(2, 0), { requires: { actor: null } }), { code: "invalidRequest" });
+	await service.submitWoundOperation(plain, set(2, 0));
+	assert.equal(state(plain).wounds[0], 2);
 });

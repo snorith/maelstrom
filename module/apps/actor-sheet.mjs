@@ -18,6 +18,9 @@ const { ActorSheetV2 } = foundry.applications.sheets;
 /** The number an input was rendered with, whatever has been typed since. */
 const storedNumber = (input) => input.defaultValue === "" ? null : Number(input.defaultValue);
 
+// Marks this window's own writes in the options core hands back with each update.
+const TAB = Math.random().toString(36).slice(2);
+
 export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicationMixin(ActorSheetV2)) {
 	static DEFAULT_OPTIONS = {
 		classes: ["maelstrom", "sheet", "actor"],
@@ -188,7 +191,9 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 			};
 			// The texts of one answer, each once, without those another of them already holds whole.
 			const distinct = (texts) => [...new Set(texts)].filter((part, _index, all) => part && !all.some((whole) => whole !== part && holds(whole, part)));
-			if (stored !== biography.drawn && stored !== text) {
+			// What this editor last stored itself is not someone else's text: a save that failed after an
+			// earlier write of its own is tried again with what it had kept.
+			if (stored !== biography.drawn && stored !== text && stored !== biography.wrote) {
 				const [replace, during] = await this.#crossing(() => this.#replaceBiography());
 				// Others may have saved while the question was open, more than once. Use Mine refuses the text it
 				// was asked about, not those saved since, which this user has not seen; Keep Both keeps each.
@@ -205,6 +210,7 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				const crossed = await this.#storeBiography(saved);
 				// Core also returns normally when a hook refuses the update.
 				if (!crossed.length && saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
+				biography.wrote = saved;
 				// Those this user has not answered for yet. Several owners can save during one write.
 				const fresh = crossed.filter((other) => other !== saved && other !== stored && !merged.has(other));
 				const last = crossed.at(-1);
@@ -256,7 +262,7 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 	 * order it arrived: the last alone would lose what an earlier owner wrote.
 	 */
 	async #storeBiography(text) {
-		return (await this.#crossing(() => untilDisconnect(() => this.actor.update({ system: { biography: text } }))))[1];
+		return (await this.#crossing(() => untilDisconnect(() => this.actor.update({ system: { biography: text } }, { maelstromTab: TAB }))))[1];
 	}
 
 	/**
@@ -265,8 +271,10 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 	 */
 	async #crossing(task) {
 		const crossed = [];
-		const hook = Hooks.on("updateActor", (actor, changes, _options, userId) => {
-			if (actor.uuid !== this.actor.uuid || userId === game.user.id || changes?.system?.biography === undefined) return;
+		const hook = Hooks.on("updateActor", (actor, changes, options) => {
+			// This window's own write is told by its mark, not by the user: the same user may have
+			// the sheet open in another window, whose save is someone else's here.
+			if (actor.uuid !== this.actor.uuid || options?.maelstromTab === TAB || changes?.system?.biography === undefined) return;
 			const other = actor.system.biography;
 			// The same text again moves to the end: the last is what was stored.
 			if (crossed.includes(other)) crossed.splice(crossed.indexOf(other), 1);
