@@ -171,26 +171,35 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 		const save = async () => {
 			await earlier?.catch(() => {});
 			let stored = this.actor.system.biography;
-			if (stored !== biography.drawn && stored !== text) {
-				const replace = await this.#replaceBiography();
-				stored = this.actor.system.biography;
-				biography.before = replace || !stored ? "" : `${stored}<hr>`;
-			}
 			// Whole texts already offered to this user. A shorter text is not "contained" in a longer one:
 			// it may be the other owner's deletion.
 			const merged = new Set();
+			const joined = (texts) => texts.filter(Boolean).join("<hr>");
+			if (stored !== biography.drawn && stored !== text) {
+				const replace = await this.#replaceBiography();
+				// Someone may have saved again while the question was open. Use Mine refuses the text it was
+				// asked about, not one saved since, which this user has not seen; Keep Both keeps each.
+				const now = this.actor.system.biography;
+				const kept = joined(replace ? (now === stored ? [] : [now]) : now === stored ? [stored] : [stored, now]);
+				merged.add(stored).add(now);
+				biography.before = kept ? `${kept}<hr>` : "";
+				stored = now;
+			}
 			for (let again = 0;;) {
 				const saved = (biography.before ?? "") + text;
 				const crossed = await this.#storeBiography(saved);
 				// Core also returns normally when a hook refuses the update.
-				if (crossed === undefined && saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
-				if (crossed === undefined || crossed === saved) break;
-				// A text this user has already answered for is not asked about again, but it has still
-				// replaced this save, which is written again. Not without end: the save then fails, and says so.
-				if (crossed === stored || merged.has(crossed)) {
+				if (!crossed.length && saved !== stored && this.actor.system.biography === stored) throw new Error("The update was refused.");
+				// Those this user has not answered for yet. Several owners can save during one write.
+				const fresh = crossed.filter((other) => other !== saved && other !== stored && !merged.has(other));
+				const last = crossed.at(-1);
+				if (!fresh.length) {
+					if (!crossed.length || last === saved) break;
+					// A text this user has already answered for is not asked about again, but it has still
+					// replaced this save, which is written again. Not without end: the save then fails, and says so.
 					if (++again > 5) throw new Error("The biography kept being replaced.");
 					// What a refused write would leave in place, for the check above.
-					stored = crossed;
+					stored = last;
 					continue;
 				}
 				// Two owners can each save before seeing the other's text. The server keeps
@@ -199,14 +208,15 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 				// Someone may have saved again while the question was open: that text is kept too.
 				const now = this.actor.system.biography;
 				if (replace && now === saved) break;
-				// Use Mine discards the text that was asked about, but not one saved since, which this user has not seen.
-				let kept = replace ? (now === crossed ? "" : now) : now === saved || now === crossed ? crossed : `${crossed}<hr>${now}`;
+				// Use Mine discards the texts that were asked about, but not one saved since, which this user has not seen.
+				const unseen = now === saved || crossed.includes(now) ? [] : [now];
+				let kept = joined(replace ? unseen : [...fresh, ...unseen]);
 				// What Keep Both kept earlier stays kept, unless the newer text already holds it. Use Mine
 				// refuses the text it was asked about, not what was accepted before: else the result would
 				// depend on whether the other save landed before this one's write or after it.
 				const earlier = (biography.before ?? "").replace(/<hr>$/, "");
 				if (earlier && !kept.includes(earlier)) kept = kept ? `${kept}<hr>${earlier}` : earlier;
-				merged.add(crossed).add(now);
+				for (const other of [...crossed, now]) merged.add(other);
 				// Nothing precedes this user's text when what was kept is empty.
 				biography.before = kept ? `${kept}<hr>` : "";
 				stored = now;
@@ -234,12 +244,17 @@ export class MaelstromCharacterSheet extends UnsavedTextMixin(HandlebarsApplicat
 
 	/**
 	 * Store the biography. Another owner's save that the server stored while this one
-	 * was on its way reaches this client before its own reply: that text is returned.
+	 * was on its way reaches this client before its own reply. Each such text is returned, in the
+	 * order it arrived: the last alone would lose what an earlier owner wrote.
 	 */
 	async #storeBiography(text) {
-		let crossed;
+		const crossed = [];
 		const hook = Hooks.on("updateActor", (actor, changes, _options, userId) => {
-			if (actor.uuid === this.actor.uuid && userId !== game.user.id && changes?.system?.biography !== undefined) crossed = actor.system.biography;
+			if (actor.uuid !== this.actor.uuid || userId === game.user.id || changes?.system?.biography === undefined) return;
+			const other = actor.system.biography;
+			// The same text again moves to the end: the last is what was stored.
+			if (crossed.includes(other)) crossed.splice(crossed.indexOf(other), 1);
+			crossed.push(other);
 		});
 		try { await untilDisconnect(() => this.actor.update({ system: { biography: text } })); }
 		finally { Hooks.off("updateActor", hook); }

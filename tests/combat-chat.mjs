@@ -242,6 +242,8 @@ function table() {
 	globalThis.game={i18n,messages,release:{generation:14},user:player,users,socket:{connected:true},
 		settings:{get:(_,key)=>({characterSheet:1,messageMode:"public",exchangeLedger:stored,exchangeFloor:lowest})[key],
 			set:async(_,key,value)=>{
+				// A write still on its way to the server.
+				await store.slow;
 				if (store.failing) throw new Error("The write failed.");
 				if (store.refused || (store.floorRefused && key==="exchangeFloor")) return;
 				key==="exchangeLedger" ? stored=JSON.parse(JSON.stringify(value)) : lowest=value;
@@ -668,13 +670,13 @@ test("the GM is told when the record keeps failing to store, and it is tried aga
 	game.user=t.gm;
 	for (let tries=0; tries<4; tries++) {
 		t0.mock.timers.tick(30000);
-		for (let turn=0; turn<5; turn++) await Promise.resolve();
+		for (let turn=0; turn<20; turn++) await Promise.resolve();
 	}
 	assert.equal(t.store.errors.length,1,"one warning, not one for every attempt");
 	assert.match(t.store.errors[0],/could not be stored/);
 	t.store.failing=false;
 	t0.mock.timers.tick(30000);
-	for (let turn=0; turn<5; turn++) await Promise.resolve();
+	for (let turn=0; turn<20; turn++) await Promise.resolve();
 	assert.ok(game.settings.get(null,"exchangeLedger")[card.id],"stored once the write works again");
 	t0.mock.timers.reset();
 });
@@ -948,4 +950,94 @@ test("a deleted attack known only by a withdrawal that was never stored is still
 	await t.change(card,null,"player");
 	assert.match(t.warnings.pop(),/Ann deleted an attack card/);
 	t0.mock.timers.reset();
+});
+
+const defenceCard=(t,attack,total=90)=>({...attack,id:"made"+(++posted),author:t.foe,rolls:[{total}],_stats:{createdTime:++posted},
+	flags:{maelstrom:{exchange:{stage:"defence",parent:attack.id,weapon:"",actor:t.target.uuid,outcome:"fail",situation:0,threshold:50,edition:1}}}});
+test("a defence is recorded while its attack cannot be resolved, so it cannot be deleted and rolled again",async () => {
+	const breaks={
+		formula:t=>{ t.source.weapon.system.damage="1d4"; return ()=>{ t.source.weapon.system.damage="3d6"; }; },
+		ownership:t=>{ const owns=t.source.testUserPermission; t.source.testUserPermission=()=>false; return ()=>{ t.source.testUserPermission=owns; }; }
+	};
+	for (const [name,broken] of Object.entries(breaks)) {
+		const t=table();
+		t.dice.push(40);
+		const card=await t.attack();
+		// The attacker makes the attack unresolvable while the defender's prompt is open, and mends it after.
+		const mend=broken(t);
+		const bad=defenceCard(t,card);
+		t.messages.set(bad.id,bad);
+		await t.asGM(()=>recordExchange(bad,"foe"));
+		mend();
+		assert.equal(game.settings.get(null,"exchangeLedger")[card.id].defence?.id,bad.id,name+": the defence is recorded");
+		t.messages.delete(bad.id);
+		await t.change(bad,null,"foe");
+		assert.match(t.warnings.pop() ?? "",/Bob deleted or changed a defence roll for b/,name);
+		game.user=t.foe;
+		assert.equal(t.button(card),undefined,name+": no second roll for the player");
+	}
+});
+test("a record write still on its way is not overtaken by a later change that matches what is stored",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	// The write that records the defence is slow. A GM deletes the defence before it lands.
+	const slow=Promise.withResolvers();
+	t.store.slow=slow.promise;
+	const reply=defenceCard(t,card);
+	t.messages.set(reply.id,reply);
+	await t.asGM(()=>recordExchange(reply,"foe"));
+	assert.equal(game.settings.get(null,"exchangeLedger")[card.id].defence,undefined,"the write has not landed");
+	t.messages.delete(reply.id);
+	await t.change(reply,null,"gm");
+	// The writes belong to the GM's client.
+	game.user=t.gm;
+	slow.resolve();
+	t.store.slow=undefined;
+	for (let i=0;i<5;i++) await new Promise(setImmediate);
+	assert.equal(game.settings.get(null,"exchangeLedger")[card.id].defence,undefined,"the deleted defence is not left in the stored record");
+	game.user=t.foe;
+	assert.ok(t.button(card),"the player can defend again");
+});
+test("an attack posted again under its old ID is void even after its record was forgotten",async t0 => {
+	const t=table();
+	t0.mock.method(console,"error",()=>{});
+	t.dice.push(90);
+	const old=await t.attack();
+	for (let i=0;i<2400;i++) { t.dice.push(50); await t.attack(); }
+	assert.equal(game.settings.get(null,"exchangeLedger")[old.id],undefined,"the record of the old attack is forgotten");
+	// Deleted and created again with the same ID and a better roll: the server gives it a new creation time.
+	t.messages.delete(old.id);
+	await t.change(old,null,"player");
+	t.warnings.length=0;
+	const again={...old,rolls:[{total:1}],_stats:{createdTime:++posted}};
+	t.messages.set(again.id,again);
+	await t.asGM(()=>recordExchange(again,"player",{keepId:true}));
+	assert.match(t.warnings.pop() ?? "",/Ann/);
+	game.user=t.foe;
+	assert.equal(t.button(again),undefined,"the reposted attack cannot be defended");
+	assert.equal(game.settings.get(null,"exchangeLedger")[old.id]?.void,true);
+	// A GM may post a card under a chosen ID.
+	const byGM={...old,id:"restored",author:t.gm,_stats:{createdTime:++posted}};
+	t.source.testUserPermission=()=>true;
+	t.messages.set(byGM.id,byGM);
+	await t.asGM(()=>recordExchange(byGM,"gm",{keepId:true}));
+	assert.equal(t.warnings.length,0);
+});
+test("the cards of a record that became spent are drawn again, once, and lose their buttons",async () => {
+	const t=table();
+	t.dice.push(40);
+	const card=await t.attack();
+	const reply=await t.defend(card,90,t.foe);
+	const drawn=[];
+	ui.chat={updateMessage:m=>drawn.push(m.id)};
+	document.querySelector=()=>({});
+	const stored=game.settings.get(null,"exchangeLedger");
+	ledgerChanged(stored);
+	drawn.length=0;
+	ledgerChanged({...stored,[card.id]:0});
+	assert.deepEqual(drawn.sort(),[card.id,reply.id].sort());
+	ledgerChanged({...stored,[card.id]:0});
+	ledgerChanged({});
+	assert.equal(drawn.length,2,"a spent or forgotten record is not drawn again");
 });

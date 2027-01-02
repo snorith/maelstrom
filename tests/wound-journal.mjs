@@ -194,6 +194,12 @@ test("repair follows the broken history's own ancestor, not the stream with the 
 	onToken[0].flags.maelstrom.woundJournal.state.wounds[0] = 50;
 	const tokenPlan = planRepair(onToken, base, token("t", "b2"), baseline, from("Actor.b2"));
 	assert.deepEqual([tokenPlan.state.wounds[0], !!tokenPlan.uncertain], [2, false]);
+	// A pre-journal token that overrides both numbers gets its stored ones, not the base actor's: the GM is told.
+	// With one number overridden the other is still the base actor's.
+	const both = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), wounds: true, bloodloss: true });
+	assert.deepEqual([both.state.wounds[0], both.uncertain], [0, true]);
+	const one = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), bloodloss: true });
+	assert.deepEqual([one.state.wounds[0], !!one.uncertain], [2, false]);
 	// A token that was repaired before no longer inherits: broken again, it gets its stored numbers, and the GM is told so.
 	const again = planRepair(onToken, base, token("t", "b2"), baseline, { ...from("Actor.b2"), wounds: true, bloodloss: true, repaired: true });
 	assert.deepEqual([again.state, again.uncertain], [{ ...baseline }, true]);

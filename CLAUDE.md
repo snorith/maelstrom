@@ -79,14 +79,17 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   Core serialized duplicate-ID rejection arbitrates competing/late writers.
   Players own their characters, so the server lets them create, change and delete
   these records (the item class refuses them only on the client that calls it). The same holds
-  for the stored wound numbers and the repair epoch: a player's write of either on a character
-  with a history is reported from `updateActor` (a token's arrives there through its synthetic actor). The active GM always warns, naming the user. It removes a record it
+  for the stored wound numbers and the repair epoch: a player's write of the numbers on a character
+  with a history, or of the epoch on any, is reported from `updateActor` (a token's arrives there through
+  its synthetic actor). The epoch is compared with the one last seen, since a whole replacement of the
+  flags shows nothing of what it drops. A player-made copy under an ID of a token's base actor is
+  discarded, not deleted: deleting it leaves the base record deleted for the token. The active GM always warns, naming the user. It removes a record it
   saw a player create (unless valid records were since built on it) and recreates
   a record at the moment a player deletes it, from the deleted document. A rewritten record is only reported. Never restore from a
   copy kept earlier: it goes stale (second GM, lost reply, import) and putting it
   back destroys valid history. Two designs that did were rejected (`z/review-fixes.md`).
   A kept player-made record is recreated like any other when its author deletes it. That it
-  was kept is remembered (`keptForged`); one never judged is put back when the history does not
+  was kept is remembered (`keptForged`) and it is not judged again; one never judged is put back when the history does not
   read without it and a record that is not a player's follows it. A kept one does not depend on
   the whole history reading, which unrelated damage would fail.
   Deleted records of an actor wait together and are judged in its queue, whatever request or
@@ -120,7 +123,7 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   commit checks again (`requires`, kept out of the stored operation), and not while a
   record of that history is being put back: the shortened history can read as valid. The active GM
   records each attack as posted, and the defence selected for it when that defence is
-  posted, in the hidden `exchangeLedger` world setting, which players cannot write. An
+  posted (whether or not the attack can be resolved at that moment: its author controls that), in the hidden `exchangeLedger` world setting, which players cannot write. An
   attack that stops matching its record is void; a recorded defence that stops matching
   is withdrawn and rolled again only by a GM. So is one that no longer qualifies (its
   author lost the character, or a GM changed who sees it). The GM's new roll names the one it
@@ -129,7 +132,7 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   An attack with no record cannot be defended or resolved at all, and every client
   compares the card with its record again whenever it is used, Correction included. The GM's
   working copy of the record is kept until the stored setting is seen to match it; a refused
-  or failed write is tried again. A window that stops being the active GM drops its copy and
+  or failed write is tried again. One write at a time: while one is on its way, storage says nothing about a later copy. A window that stops being the active GM drops its copy and
   starts no further write (one already sent cannot be recalled). It keeps the withdrawals that never
   reached storage, and stores them when it is active again (the audit on taking over queues them).
   A trimmed record is never stored before the boundary that covers what it drops. An evicted record is
@@ -138,7 +141,7 @@ settings. `migrateWorld()` runs on `ready` (GM only).
   reads the 300 newest attacks by the server's creation time (the chat log follows a time the
   author supplies) and records the rest as spent, by ID (a boundary in time can be tied, and
   Foundry 14 fills in a missing creation time on update). Only a card seen as it is posted is
-  learnt without a creation time. A lost
+  learnt without a creation time, and not a player's posted under an ID it chose (`keepId`): that is a card posted again. A lost
   record must never be worth anything to a player. The record is not private storage:
   the server sends every chat message to every client, whispered or not, and Foundry
   has no world storage that players cannot read. `module/ability-rolls.mjs` adapts Foundry visibility modes,

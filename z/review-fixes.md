@@ -391,3 +391,40 @@ The first form of that fix matched all of `system.wounds`, which also holds the 
 edits on the sheet (found by the agent relaying Codex's fourth pass; Codex missed it). It is narrowed to
 the two numeric fields, in the token report too. The test calls the handler directly: that core routes a
 token's sheet through the synthetic actor's `updateActor` was read in source, and is a live check.
+
+### Sixth outside review (2 January 2027)
+
+Two lists, thirteen findings, twelve distinct (the epoch one came twice). All real, all fixed.
+
+- A kept player-made record was judged again when it was renamed, and removed if another record had
+  been damaged since. The kept mark is now read before anything else.
+- A player-made copy under an ID of a token's base actor was deleted, which leaves a tombstone: the base
+  actor's newest record vanished for the token and the shorter history still read. Such a copy is now
+  discarded the way repair does it, which shows the base record again. The same when a forgery occupies
+  the ID of a deleted base record: nothing is created over the base record.
+- The repair epoch was checked only when the update wrote no items. It is now compared with the epoch
+  this client last saw for the actor, whatever else the update holds: a whole replacement of the flags
+  (`recursive: false`, as Import Data sends) shows nothing of an epoch it drops, so the written paths
+  alone could not tell. An actor not seen before falls back to the written paths.
+- A defence was not recorded while its attack could not be resolved (its author changed the weapon's
+  damage formula and put it back). The target is now taken from the attack card alone.
+- Two writes of the card record could overlap: a later copy equal to what was stored was dropped, and
+  the earlier write then landed over it. There is one write at a time, and what changed meanwhile is
+  compared with storage after it. A write whose reply is lost with the connection no longer blocks it.
+- An attack deleted and created again under its old ID, after the record of it had been forgotten, was
+  learnt as new: the server gives it a new creation time. The server keeps a given ID only when asked
+  (`keepId`), and that option reaches the hook: a player's attack posted with it is void.
+- Cards of a record that became spent kept their buttons. They are drawn again, once.
+- Biography: only the last of several texts saved by others during one write was offered; all are now,
+  in one question. A text saved while the first question was open replaced the one asked about: Keep
+  Both now keeps both, and Use Mine keeps the one the user never saw.
+- Repair plan of a pre-journal token that overrides both wound numbers: marked `uncertain`, since it
+  gets its stored numbers and nothing from the base actor's readable history.
+- Checklist: private and blind attacks show Defend to the GM, not the player; the setting is Edition.
+
+Limits:
+- The `keepId` test relies on the server passing the option to other clients' hooks (read in both
+  cores' server and client source, not run live). With no GM connected when the card is posted again,
+  the audit still learns it as a new attack.
+- A defence whose target token cannot be found at that moment is still not recorded.
+- The epoch comparison is per client and starts at world load or at the actor's first update seen.

@@ -434,6 +434,12 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	await service.recordDeleted(keptNow, {}, "player");
 	assert.ok(built.own.has(base1.id), "a kept record is restored whatever else is damaged");
 	assert.match(warnings.pop(), /put back as it was/);
+	// Nor does a rename of it remove it while that other record is damaged: it was judged already.
+	const renamed = built.own.get(base1.id);
+	renamed.name = "z";
+	await service.recordUpdated(renamed, { name: "z" }, {}, "player");
+	assert.equal(built.own.get(base1.id), renamed, "a kept record is not judged again against unrelated damage");
+	assert.match(warnings.pop(), /could not be undone|cannot be|check/i);
 	later.flags.maelstrom.woundJournal = intact;
 	assert.equal(service.woundStatus(built), "ready");
 	// The same for a player-made record no GM was active to judge, which a GM's record follows.
@@ -505,14 +511,36 @@ test("a deleted record is put back at once, and what cannot be undone safely is 
 	service.actorItemsUpdated(makeActor("Actor.plain"), { system: { wounds: { wounds: [] } } }, {}, "player");
 	service.actorItemsUpdated(spare, { system: { wounds: { wounds: [] } } }, {}, "gm");
 	// The epoch is no player's to write on any character, one repaired to its stored numbers included.
+	// Not seen by this client before, so the written paths are all it has.
 	service.actorItemsUpdated(makeActor("Actor.repaired"), { flags: { maelstrom: { woundEpoch: "x" } } }, {}, "player");
 	assert.match(warnings.pop() ?? "", /cannot be put back automatically/);
 	assert.equal(warnings.length, 0, "ordinary edits, a character with no history, and a GM are not reported");
-	for (const changes of [{ system: { wounds: { wounds: [] } } }, { system: { wounds: { bloodloss: 1 } } }, { flags: { maelstrom: { woundEpoch: "x" } } },
+	for (const changes of [{ system: { wounds: { wounds: [] } } }, { system: { wounds: { bloodloss: 1 } } },
 		{ flags: { maelstrom: { woundEpoch: new Operator() } } }, { "flags.-=maelstrom": null }, { "==system": {} }]) {
+		// Whatever the update looked like, the epoch is compared with the one seen before.
+		if (!changes.system) spare.flags.woundEpoch = `${spare.flags.woundEpoch ?? ""}x`;
 		service.actorItemsUpdated(spare, changes, {}, "player");
 		assert.match(warnings.pop() ?? "", /cannot be put back automatically/, JSON.stringify(changes));
 	}
+	// The epoch together with an ordinary write of items, on a character with no records: one warning.
+	const bare = makeActor("Actor.bare");
+	service.noteRecords(bare);
+	service.actorItemsUpdated(bare, { items: [{ _id: "rope" }], flags: {} }, { recursive: false }, "player");
+	assert.equal(warnings.length, 0, "an ordinary import that leaves the epoch as it was is not reported");
+	bare.flags.woundEpoch = "x";
+	service.actorItemsUpdated(bare, { items: [{ _id: "rope" }], flags: { maelstrom: { woundEpoch: "x" } } }, {}, "player");
+	assert.match(warnings.pop() ?? "", /cannot be put back automatically/);
+	assert.equal(warnings.length, 0);
+	// A whole replacement of the flags shows nothing of the epoch it drops.
+	delete bare.flags.woundEpoch;
+	service.actorItemsUpdated(bare, { flags: {} }, { recursive: false }, "player");
+	assert.match(warnings.pop() ?? "", /cannot be put back automatically/);
+	// A GM's own write is the new epoch, and a player's write that leaves it alone is not reported.
+	bare.flags.woundEpoch = "y";
+	service.actorItemsUpdated(bare, { flags: { maelstrom: { woundEpoch: "y" } } }, {}, "gm");
+	service.actorItemsUpdated(bare, { flags: { maelstrom: { woundEpoch: "y" } } }, {}, "player");
+	service.actorItemsUpdated(bare, { items: [{ _id: "rope" }], flags: { maelstrom: { woundEpoch: "y" } } }, { recursive: false }, "player");
+	assert.equal(warnings.length, 0);
 
 	// An unlinked token's other differences from its actor are written through the token too. Only
 	// items and the stored wound numbers are reported.
@@ -675,6 +703,25 @@ test("a token's deleted or changed copy of a base record is restored, by the hoo
 	assert.equal(service.woundStatus(token), "ready");
 	assert.equal(state(token).wounds[0], 4);
 	assert.equal(token.own.size, 0);
+
+	// A player plants a copy of the base actor's newest record on the token. Removing it must show
+	// the base actor's record again: deleting it alone leaves the record deleted for the token,
+	// and the shortened history still reads.
+	const newest = Array.from(base.items).at(-1);
+	warnings.length = 0;
+	await service.recordCreated(token.add(newest.toObject()), {}, "player");
+	assert.match(warnings.pop(), /has been removed/);
+	assert.equal(token.items.get(newest.id), newest, "the base actor's record shows through again");
+	assert.equal(state(token).wounds[0], 4);
+	assert.equal(token.own.size, 0);
+	// The base record is deleted through the token and a forgery planted under its ID before the
+	// deletion is judged. The forgery goes, and nothing is created over the base actor's record.
+	token.drop(newest.id);
+	const undone = service.recordDeleted(Object.assign(new MaelstromItem(newest.toObject()), { parent: token }), {}, "player");
+	await Promise.all([undone, service.recordCreated(token.add(newest.toObject()), {}, "player")]);
+	assert.equal(token.items.get(newest.id), newest);
+	assert.equal(token.own.size, 0, "no copy is created over the base actor's record");
+	assert.ok(warnings.some((text) => /put back as it was/.test(text)), warnings.join(" / "));
 });
 
 test("compendium actors are refused before a request is saved, and saved ones are dropped", async () => {

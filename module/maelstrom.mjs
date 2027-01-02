@@ -58,7 +58,7 @@ Hooks.once("init", () => {
 	Hooks.on("renderChatMessageHTML", renderExchange);
 	// The active GM can change without a reload.
 	Hooks.on("userConnected", () => auditExchanges());
-	Hooks.on("createChatMessage", (message, _options, userId) => recordExchange(message, userId));
+	Hooks.on("createChatMessage", (message, options, userId) => recordExchange(message, userId, options));
 	Hooks.on("updateChatMessage", (message, changes, _options, userId) => watchExchange(message, changes, userId));
 	Hooks.on("deleteChatMessage", (message, _options, userId) => watchExchange(message, null, userId));
 	registerRoundTracking();

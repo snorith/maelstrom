@@ -573,3 +573,46 @@ test("two biographies saved at the same moment are both kept, or the later write
 		assert.deepEqual([other.actor.system.biography, errors.length], [expected, refused ? 1 : 0], `the save is stored after ${crossing.join(", ")}, or reported`);
 	}
 });
+
+test("every biography saved by someone else during a write or an open question is kept or refused by name", async () => {
+	const settle = () => new Promise((resolve) => setImmediate(resolve));
+	// `rounds` are the other owners' texts that land before each of this client's writes; `during`
+	// is one saved while the first question is open. The first answer is for the text stored before the editor opened.
+	const run = async ({ rounds = [], answers, during }) => {
+		const { sheet } = fixture();
+		const sent = [], waiting = rounds.map((round) => [...round]);
+		let asked = 0;
+		foundry.applications.api.DialogV2 = { wait: async () => {
+			if (!asked++ && during !== undefined) sheet.actor.system.biography = during;
+			return answers.shift();
+		} };
+		sheet.actor.system = { biography: "old" };
+		sheet.actor.update = async ({ system }) => {
+			for (const text of waiting.shift() ?? []) {
+				sheet.actor.system.biography = text;
+				Hooks.callAll("updateActor", sheet.actor, { system: { biography: text } }, {}, "other");
+			}
+			sent.push(system.biography); sheet.actor.system.biography = system.biography;
+		};
+		const handlers = {}, field = { name: "system.biography", value: "old", matches: () => true, hasAttribute: () => false };
+		sheet.element = { addEventListener: (name, fn) => { handlers[name] = fn; } };
+		await sheet._onFirstRender({}, {});
+		handlers.open({ target: field });
+		field.value = "A";
+		sheet._onChangeForm({}, { target: field });
+		for (let turn = 0; turn < 12; turn++) await settle();
+		return [sheet.actor.system.biography, asked];
+	};
+	// Two owners save during one write. One question, and Keep Both keeps each of them.
+	assert.deepEqual(await run({ rounds: [["Ann", "Beth"]], answers: ["mine", null] }), ["Ann<hr>Beth<hr>A", 2]);
+	assert.deepEqual(await run({ rounds: [["Ann", "Beth"]], answers: ["mine", "mine"] }), ["A", 2]);
+	assert.deepEqual(await run({ rounds: [["Ann", "Beth", "Ann"]], answers: ["mine", null] }), ["Beth<hr>Ann<hr>A", 2]);
+	// One text already answered for and one new: only the new one is asked about.
+	assert.deepEqual(await run({ rounds: [["X"], ["X", "Z"]], answers: ["mine", null, null] }), ["Z<hr>X<hr>A", 3]);
+	assert.deepEqual(await run({ rounds: [["X"], ["X", "Z"]], answers: ["mine", null, "mine"] }), ["X<hr>A", 3]);
+	// Someone saves while the question about the text found on opening is still open.
+	assert.deepEqual(await run({ answers: [null], during: "C" }), ["old<hr>C<hr>A", 1], "Keep Both keeps the text asked about and the one saved since");
+	assert.deepEqual(await run({ answers: ["mine"], during: "C" }), ["C<hr>A", 1], "Use Mine does not overwrite a text this user never saw");
+	assert.deepEqual(await run({ answers: [null] }), ["old<hr>A", 1]);
+	assert.deepEqual(await run({ answers: ["mine"] }), ["A", 1]);
+});

@@ -203,6 +203,9 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 	if (own) return { state: own.head.state };
 	const others = [...streams.keys()].filter((key) => key !== scope).map(readable).filter(Boolean);
 	const stored = { state: canonical(baseline), uncertain: true };
+	// A pre-journal token that overrides both numbers takes neither from its base actor's history:
+	// what it gets is its stored numbers, whatever that history says.
+	const overridden = (from) => !!(overrides?.wounds && overrides.bloodloss && overrides.baseScopes.includes(from));
 	// The unreadable history may still name the stream it was copied from: one of the
 	// character's own, or for a token its base actor's.
 	const parent = (streams.get(scope) ?? []).map(journalEntry).find((entry) => entry.revision === 1)?.parentScope;
@@ -216,7 +219,7 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 		const base = inherited.filter((item) => journalEntry(item).scope === parent);
 		// A token repaired before takes nothing from its base actor: what it gets is its stored numbers.
 		if (!base.length || overrides?.repaired) return stored;
-		try { return { state: readWoundJournal(base, scope, baseline, overrides).state }; }
+		try { return { state: readWoundJournal(base, scope, baseline, overrides).state, ...(overridden(parent) && { uncertain: true }) }; }
 		catch { return stored; }
 	}
 	// No first record says where the history began. Of the character's own records none can be
@@ -224,7 +227,7 @@ function recoverWoundState(related, inherited, scope, baseline, overrides) {
 	try {
 		const { state, parentScope } = readWoundJournal([...others.flatMap(({ items }) => items), ...inherited], scope, baseline, overrides);
 		// Nothing readable was inherited either: the history that is deleted leaves only the stored numbers.
-		return streams.has(scope) || (related.length && parentScope === null) ? { state, uncertain: true } : { state };
+		return streams.has(scope) || (related.length && parentScope === null) || overridden(parentScope) ? { state, uncertain: true } : { state };
 	}
 	catch { return stored; }
 }

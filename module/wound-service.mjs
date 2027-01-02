@@ -297,7 +297,11 @@ const seenRecords = new Set();
 /** Note the records an actor holds. Called when the world loads and as records appear. */
 export function noteRecords(actor) {
 	for (const item of actor?.items ?? []) if (journalEntry(item)) seenRecords.add(witnessKey(actor, item.id));
+	if (actor) epochs.set(actor.uuid, epochOf(actor));
 }
+// The repair epoch of each actor as this client last saw it: an update says what was written, not
+// always what it replaced (a whole replacement of the flags shows nothing of the epoch it drops).
+const epochs = new Map();
 const hadRecords = (actor) => Array.from(seenRecords).some((key) => key.startsWith(`${actor.uuid}.`));
 function forgetKeys(set, uuid) {
 	for (const key of Array.from(set)) if (key.startsWith(`${uuid}.`)) set.delete(key);
@@ -362,6 +366,17 @@ function reads(actor, sources) {
 }
 
 /**
+ * Remove a player-made item. Under an ID of a token's base actor it is a copy that hides the base
+ * actor's record: deleting it alone would leave the record deleted for the token.
+ */
+async function clearForged(actor, id) {
+	if (!actor.parent?.baseActor?.items.has(id)) return removeItem(actor, id, repairing());
+	await discardCopies(actor, [id]);
+	// What the ID holds now is the base actor's record, which no player made.
+	witnessed.delete(witnessKey(actor, id));
+}
+
+/**
  * Remove the item the player was seen to create, and only that one: by the time
  * this runs a GM's valid record may hold the same ID.
  */
@@ -373,6 +388,8 @@ const removeForged = (item) => async () => {
 	// Its content may have been stripped while this waited: then it is no longer a record.
 	const record = journalEntry(item);
 	if (!record) return null;
+	// Already judged: valid records were built on it. Damage elsewhere since must not undo that.
+	if (keptForged.has(witnessKey(actor, item.id))) return "tamperKept";
 	const { scope, revision } = record;
 	const fromHere = (other) => {
 		const entry = journalEntry(other);
@@ -382,7 +399,7 @@ const removeForged = (item) => async () => {
 		keptForged.add(witnessKey(actor, item.id));
 		return "tamperKept";
 	}
-	await removeItem(actor, item.id, repairing());
+	await clearForged(actor, item.id);
 	return "tamperRemoved";
 };
 
@@ -466,7 +483,9 @@ function restoreDeleted(actor, waiting) {
 				// A forgery planted under the deleted record's ID is removed first. Anything else there is left.
 				if (actor.items.has(item.id)) {
 					if (!witnessed.has(key(item))) { results.set(userId, "tamperKept"); continue; }
-					await removeItem(actor, item.id, repairing());
+					await clearForged(actor, item.id);
+					// That showed the base actor's record again: nothing is created over it.
+					if (actor.items.has(item.id)) continue;
 				}
 				const made = await actor.createEmbeddedDocuments("Item", [item.toObject()], { ...repairing(), keepId: true });
 				if (!made?.length) throw new Error("The record could not be put back.");
@@ -493,14 +512,18 @@ const WOUND_NUMBERS = ["system.wounds.wounds", "system.wounds.bloodloss"];
  * what changed is not known. The stored wound numbers and the repair epoch are reported as well.
  */
 export function actorItemsUpdated(actor, changes, _options, userId) {
+	// The epoch is written only by a GM's repair, whatever else the update holds. It is compared with
+	// the one last seen here; for an actor not seen before, the written paths are all there is to go by.
+	const written = writtenPaths(changes), before = epochs.get(actor.uuid), now = epochOf(actor);
+	const epoch = epochs.has(actor.uuid) ? before !== now : touches(written, `flags.${SYSTEM_ID}.woundEpoch`);
+	epochs.set(actor.uuid, now);
 	if (!writesKey(changes, "items")) {
 		if (byGM(userId) || !isActiveGM()) return;
-		// The epoch is written only by a GM's repair, and the stored numbers of a character with a history
-		// likewise: the sheet and the actor class refuse them on the client that calls, no more than that.
+		// The stored numbers of a character with a history are a GM's repair's to write too: the sheet and
+		// the actor class refuse them on the client that calls, no more than that.
 		// An unlinked token's are written through its synthetic actor, which is reported here too.
-		const written = writtenPaths(changes);
 		const numbers = WOUND_NUMBERS.some((part) => touches(written, part)) && (hadRecords(actor) || Array.from(actor.items).some(journalEntry));
-		if (numbers || touches(written, `flags.${SYSTEM_ID}.woundEpoch`)) warnTamper("tamperUnknown", actor, userId);
+		if (numbers || epoch) warnTamper("tamperUnknown", actor, userId);
 		return;
 	}
 	const held = hadRecords(actor);
@@ -509,15 +532,17 @@ export function actorItemsUpdated(actor, changes, _options, userId) {
 		return resetRecords(actor);
 	}
 	// A player's ordinary Import Data arrives this way too. It is reported only when records
-	// are involved: the actor was seen holding some, or holds some now.
+	// are involved (the actor was seen holding some, or holds some now) or the epoch changed.
 	noteRecords(actor);
-	if (isActiveGM() && (held || hadRecords(actor))) warnTamper("tamperUnknown", actor, userId);
+	if (isActiveGM() && (epoch || held || hadRecords(actor))) warnTamper("tamperUnknown", actor, userId);
 }
 
 /** An unlinked token's records can be written through the token. */
 export function tokenUpdated(token, changes, _options, userId) {
 	const written = writtenPaths(changes).filter((path) => path === "delta" || path.startsWith("delta."));
 	if (!written.length) return;
+	// The epoch of its actor is read again: the delta holds it.
+	if (!token.actorLink && token.actor) epochs.set(token.actor.uuid, epochOf(token.actor));
 	if (byGM(userId)) return forgetWitnessed(token.uuid);
 	// A token's other differences from its actor (a biography, an attribute) are written this way too.
 	// Only the items, the stored wound numbers and the system's own flags (the repair epoch) bear on the history.

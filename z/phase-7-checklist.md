@@ -95,7 +95,7 @@ have both; v14 alone covers most risk.
 - [ ] Weapon attack/defence attribute selects list all 10 attributes, persist
 
 ## Flavour & settings
-- [ ] System settings show Character Sheet (Domesday/Gothic/Rome) + trademark notice
+- [ ] System settings show Edition (Domesday/Gothic/Rome) + trademark notice
 - [ ] Gothic flavour relabels Favour → Renown on the sheet header
 
 ## Regression sweep
@@ -150,13 +150,15 @@ Then use the normal document calls (`item.delete()`, `actor.deleteEmbeddedDocume
 `actor.createEmbeddedDocuments`). A step that throws "Wound journal revisions…" in the player's console
 has not tested anything. Reload that client afterwards.
 
-- With a GM and two players connected, attack a player's token. The defender must see **Defend** within a moment, without reloading. Repeat with a private GM roll and a blind roll.
+- With a GM and two players connected, attack a player's token. The defender must see **Defend** within a moment, without reloading. Repeat with a private GM roll and a blind roll: the defending player is not a recipient and must see no **Defend**, and the GM must see it and can defend (README.md, private exchange).
 - Post a private GM attack against a player's token, then as GM use Reveal to Everyone on the card. The defender must see **Defend** within a moment, without reloading.
 - Reload the GM in the middle of an exchange. No "combat cards were deleted or changed" warning may appear, and the exchange must still resolve. Repeat with Dice So Nice or another dice module enabled.
 - As the defender, roll a bad defence and delete the card; then repeat hiding it with Conceal. The GM is warned, the player gets no second Defend, and a GM can roll the defence. Reveal the card again: the GM's roll still counts.
 - As the attacker, conceal and reveal the attack card after rolling. The GM is warned and the attack cannot be resolved.
 - Resolve a critical defence into a counterattack, delete the original attack card as its author, and resolve the counterattack. Then undo the counterattack and its parent and try Correction: it must refuse.
 - Scroll far up a long chat log after a reload, then post an attack. Old cards must not jump to the bottom.
+- From the attacker's console delete an attack card and create it again with the same ID and another roll (`ChatMessage.create(data, { keepId: true })`). The GM is warned and the card gets no **Defend**. This rests on the server passing `keepId` on to the other clients, which was read from core source only.
+- On an unlinked token, from a player's console create a copy of the base actor's newest wound record under the same ID. The GM is warned, the copy is removed and the token shows the base actor's record again (its wounds do not drop).
 - From a player's console delete the newest wound record of their character (`actor.items` holds them as `equipment`). The GM is warned and the wounds do not change. Create one: it is removed. Rewrite one: the GM is warned and nothing is deleted.
 - On an unlinked token, delete a wound record inherited from its actor from a player's console. It returns.
 - Open a world last saved by v0.3.3 that has wounds. They must show their old values.

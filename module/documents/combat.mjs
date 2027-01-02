@@ -5,7 +5,7 @@ import { counterStands } from "../wound-journal.mjs";
 import { edition } from "../settings.mjs";
 import { SYSTEM_ID } from "../constants.mjs";
 import { escapeHTML } from "../display.mjs";
-import { actionErrorText, isActiveGM, writesKey } from "../wound-service.mjs";
+import { actionErrorText, isActiveGM, writesKey, untilDisconnect } from "../wound-service.mjs";
 import { attackKinds } from "../weapon-kinds.mjs";
 import { stackNamedTerms } from "../rolls.mjs";
 import { describeTarget } from "../roll-target.mjs";
@@ -33,7 +33,7 @@ const owner = (actor,user) => user?.isGM || (user && actor.testUserPermission(us
  * What a card held is dropped from the record once the card is withdrawn.
  */
 const LEDGER = "exchangeLedger", FLOOR = "exchangeFloor", LEDGER_SIZE = 300, SPENT_SIZE = 2000, LEDGER_WARN = 3, LEDGER_TRIES = 10;
-let ledger, ledgerQueued = false, raised = 0, ledgerTries = 0, ledgerTimer;
+let ledger, ledgerQueued = false, ledgerWriting = false, raised = 0, ledgerTries = 0, ledgerTimer;
 // The server stamps this and ignores a client's value, so an author cannot move it.
 const createdAt = message => message?._stats?.createdTime ?? 0;
 // No attack created at or before this is learnt: older spent records have been forgotten.
@@ -114,7 +114,19 @@ const isStored = value => JSON.stringify(storedRecords()) === JSON.stringify(val
  * again here. A failed write is tried again, and the GM is told when it keeps failing.
  */
 async function storeLedger() {
+	// One write at a time. While one is on its way the stored record says nothing: a later copy that
+	// matches it would be taken as stored, and the earlier write would then land over it.
+	if (ledgerWriting) return;
 	ledgerQueued = false;
+	ledgerWriting = true;
+	try { await writeLedger(); }
+	finally {
+		ledgerWriting = false;
+		// What changed meanwhile is compared with what is stored now.
+		if (ledgerQueued) queueMicrotask(storeLedger);
+	}
+}
+async function writeLedger() {
 	clearTimeout(ledgerTimer);
 	// Another GM keeps the record now, from what is stored: this copy is older and must not replace it.
 	// A write already sent when the other GM took over cannot be recalled: core has no conditional write.
@@ -125,10 +137,11 @@ async function storeLedger() {
 	const value = ledger;
 	if (!value && raised <= storedFloor()) return;
 	try {
-		if (raised > storedFloor()) await game.settings.set(SYSTEM_ID,FLOOR,raised);
+		// Core never settles a write whose reply was lost with the connection.
+		if (raised > storedFloor()) await untilDisconnect(() => game.settings.set(SYSTEM_ID,FLOOR,raised));
 		// The trimmed record is not stored before its boundary is: the boundary is all that says the
 		// attacks dropped from it were spent. Nothing is sent when the record is already the stored one.
-		if (value && storedFloor() >= raised && !isStored(value) && isActiveGM()) await game.settings.set(SYSTEM_ID,LEDGER,value);
+		if (value && storedFloor() >= raised && !isStored(value) && isActiveGM()) await untilDisconnect(() => game.settings.set(SYSTEM_ID,LEDGER,value));
 	} catch (error) { console.error("Maelstrom | Could not record a combat card", error); }
 	// A later change has queued its own write.
 	if (ledger !== value) return;
@@ -522,20 +535,26 @@ function recordDefence(attack) {
 	const entry = records()[attack?.id];
 	if (!entry || entry.void || entry.defence) return;
 	try {
-		const reply = selectedDefence(attack,binding(attack).target);
+		// Whether the attack can be resolved at this moment is not asked: its author can make it
+		// unresolvable for as long as the defence takes (a changed weapon formula) and then put it
+		// right, and a defence left unrecorded could be deleted and rolled again.
+		const f = card(attack), target = fromUuidSync(f.token)?.actor;
+		const reply = target?.uuid === f.target && selectedDefence(attack,target);
 		if (reply) note(attack.id,{...entry,defence:{id:reply.id,print:print(reply)}});
-	} catch { /* An attack that cannot be resolved has no defence to record. */ }
+	} catch { /* A target that cannot be found has no defence to record. */ }
 }
 
 /** The active GM records each attack as it is posted, and the defence selected for it. */
-export function recordExchange(message, userId) {
+export function recordExchange(message, userId, options) {
 	if (!isActiveGM()) return;
 	if (stageOf(message) === "defence") return recordDefence(game.messages.get(card(message).parent));
 	if (stageOf(message) !== "attack") return;
 	const known = records()[message.id], user = game.users.get(userId);
-	// An ID seen before is a card deleted and posted again, perhaps with another roll.
-	if (known !== undefined && !user?.isGM) {
-		if (known) note(message.id,{...known,void:true});
+	// An ID seen before is a card deleted and posted again, perhaps with another roll. So is one the
+	// author chose (the server keeps a given ID only when asked to, and says so): the record of the
+	// card it had before may have been forgotten, and its new creation time is past the boundary.
+	if ((known !== undefined || options?.keepId) && !user?.isGM) {
+		if (known !== 0) note(message.id,{...known,void:true});
 		return warnWithdrawn("attack",user,message);
 	}
 	learnAttack(message,true);
@@ -619,16 +638,24 @@ export function ledgerChanged(value) {
 	// A window that is no longer the active GM reads what the active one stored, not its own unsent copy.
 	if (ledger && !isActiveGM()) dropCopy();
 	else if (unsent.size && isActiveGM()) queueLedger();
-	// A record that was forgotten is not drawn again.
-	for (const id of redrawn.keys()) if (!value?.[id]) redrawn.delete(id);
+	// Only a card that is on screen: core would append an old one to the end of the log.
+	const draw = (...ids) => {
+		for (const message of ids.map(id => game.messages.get(id))) {
+			if (message && document.querySelector?.(`.chat-message[data-message-id="${message.id}"]`)) ui.chat?.updateMessage?.(message);
+		}
+	};
+	// A record that became spent or was forgotten can no longer be used: its cards lose their
+	// buttons, once, and it is not drawn again.
+	for (const [id,state] of redrawn) {
+		if (value?.[id]) continue;
+		redrawn.delete(id);
+		draw(id,JSON.parse(state).defence?.id);
+	}
 	for (const [id,entry] of Object.entries(value ?? {})) {
 		const state = JSON.stringify(entry);
 		if (!entry || redrawn.get(id) === state) continue;
 		redrawn.set(id,state);
-		// Only a card that is on screen: core would append an old one to the end of the log.
-		for (const message of [game.messages.get(id),game.messages.get(entry.defence?.id)]) {
-			if (message && document.querySelector?.(`.chat-message[data-message-id="${message.id}"]`)) ui.chat?.updateMessage?.(message);
-		}
+		draw(id,entry.defence?.id);
 	}
 }
 
